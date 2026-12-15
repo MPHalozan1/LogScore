@@ -1,0 +1,39 @@
+# Build, Flutter & Dart generated artifacts
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.pub-cache/
+**/.pub/
+**/coverage/
+
+# Ephemeral platform runner files
+**/windows/flutter/ephemeral/
+**/linux/flutter/ephemeral/
+**/ios/Flutter/ephemeral/
+**/macos/Flutter/ephemeral/
+
+# Android & Gradle local/build artifacts
+**/.gradle/
+**/android/.kotlin/
+**/android/local.properties
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+
+# IDEs & OS temp files
+**/.idea/
+**/*.iml
+**/*.ipr
+**/*.iws
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# Local runtime SQLite & database files
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.sqlite3

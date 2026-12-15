@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="sl">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="LogScore — Sodoben 100 % offline ekosistem za vodenje gozdarskih tekmovanj (SK-Evidenca + ZGS-Sodnik + Live TV).">
+  <meta name="theme-color" content="#2D6A4F">
+
+  <!-- OpenGraph -->
+  <meta property="og:title" content="LogScore — Sistem za vodenje gozdarskih tekmovanj">
+  <meta property="og:description" content="Namizni strežnik SK-Evidenca in mobilna sodniška aplikacija ZGS-Sodnik za zanesljivo vodenje gozdarskih tekmovanj brez interneta.">
+  <meta property="og:type" content="website">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="LogScore">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>LogScore — Sistem za vodenje gozdarskih tekmovanj</title>
+  <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: #FAF9F5;
+      color: #1A1D1B;
+      font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body {
+        background-color: #0F1412;
+        color: #F2F6F4;
+      }
+      #logscore-loader .loader-sub {
+        color: #A7B8AF;
+      }
+    }
+    #logscore-loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      z-index: 9999;
+      transition: opacity 280ms ease-out, visibility 280ms ease-out;
+    }
+    #logscore-loader.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .loader-mark {
+      position: relative;
+      width: 62px;
+      height: 62px;
+      border-radius: 16px;
+      background: #2D6A4F;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      font-weight: 800;
+      font-size: 22px;
+      letter-spacing: -0.5px;
+      box-shadow: 0 10px 28px rgba(45, 106, 79, 0.25);
+    }
+    .loader-ring {
+      position: absolute;
+      inset: -6px;
+      border-radius: 20px;
+      border: 2px solid rgba(45, 106, 79, 0.45);
+      animation: lsPulse 1.4s ease-in-out infinite;
+    }
+    @keyframes lsPulse {
+      0%, 100% { transform: scale(0.96); opacity: 0.45; }
+      50% { transform: scale(1.06); opacity: 0.95; }
+    }
+    .loader-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+    .loader-sub {
+      font-size: 13px;
+      color: #5F6B64;
+    }
+  </style>
+</head>
+<body>
+  <div id="logscore-loader" aria-label="Nalaganje">
+    <div class="loader-mark">
+      <div class="loader-ring"></div>
+      LS
+    </div>
+    <div class="loader-title">LogScore</div>
+    <div class="loader-sub">Nalaganje predstavitve LogScore ...</div>
+  </div>
+
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var el = document.getElementById('logscore-loader');
+      if (el) {
+        el.classList.add('hidden');
+        setTimeout(function () { el.remove(); }, 320);
+      }
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
