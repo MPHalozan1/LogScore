@@ -202,7 +202,22 @@ class _ZavihekVnosState extends State<ZavihekVnos> {
                       onChanged: (v) => setState(() => _iskalniNiz = v),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.medical_services_outlined, size: 18),
+                    label: const Text('Prva pomoč'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+                    ),
+                    onPressed: () {
+                      final s = widget.provider.server;
+                      launchUrl(
+                        Uri.parse('http://127.0.0.1:${s.port}/prva-pomoc?pin=${s.securityPin}'),
+                        mode: LaunchMode.externalApplication,
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 10),
                   FilledButton.icon(
                     icon: const Icon(Icons.person_add_alt_1),
                     label: const Text('Digitalna prijava tekmovalca'),

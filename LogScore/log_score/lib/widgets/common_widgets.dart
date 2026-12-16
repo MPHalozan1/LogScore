@@ -1,6 +1,6 @@
 //**************************************************************************
-// Shared UI primitives, action helpers, and QR download cards used across *
-// all four pages of the LogScore Web presentation website.                *
+// Shared UI primitives, editorial segmented tabs, staggered reveal wrapper*
+// and scannable QR / desktop download cards for LogScore Web.             *
 //**************************************************************************
 
 import 'package:flutter/material.dart';
@@ -112,7 +112,7 @@ class SectionBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: tone.withValues(alpha: pal.isDark ? 0.16 : 0.09),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: tone.withValues(alpha: 0.30)),
+        border: Border.all(color: tone.withValues(alpha: 0.32)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -126,9 +126,9 @@ class SectionBadge extends StatelessWidget {
               label,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.3,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.45,
                 color: tone,
               ),
             ),
@@ -140,8 +140,160 @@ class SectionBadge extends StatelessWidget {
 }
 
 //**************************************************************************
-// Tactile surface card with subtle border highlight and lift on hover.    *
-// Used across feature grids, download panels, and navigation hub cards.   *
+// One-shot staggered entrance reveal animation. Finishes deterministically *
+// so widget tests and reduced-motion views settle cleanly.                *
+//**************************************************************************
+class StaggeredEntrance extends StatefulWidget {
+  final Widget child;
+  final int delayMs;
+
+  const StaggeredEntrance({
+    super.key,
+    required this.child,
+    this.delayMs = 0,
+  });
+
+  @override
+  State<StaggeredEntrance> createState() => _StaggeredEntranceState();
+}
+
+class _StaggeredEntranceState extends State<StaggeredEntrance>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _opacity;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+    );
+    _opacity = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.035),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic));
+
+    if (widget.delayMs == 0) {
+      _ctrl.forward();
+    } else {
+      Future<void>.delayed(Duration(milliseconds: widget.delayMs), () {
+        if (mounted) _ctrl.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+//**************************************************************************
+// Sleek editorial segmented tab bar replacing generic Material ChoiceChips*
+// across scenario, SK-Evidenca, and ZGS-Sodnik interactive showcases.     *
+//**************************************************************************
+class EditorialSegmentedControl<T> extends StatelessWidget {
+  final List<({T value, String label, IconData icon})> items;
+  final T selectedValue;
+  final ValueChanged<T> onChanged;
+
+  const EditorialSegmentedControl({
+    super.key,
+    required this.items,
+    required this.selectedValue,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = LogScorePalette.of(context);
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: pal.surfaceSubtle,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: pal.border),
+      ),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        children: items.map((item) {
+          final active = item.value == selectedValue;
+          return Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => onChanged(item.value),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: active ? pal.surface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: active ? pal.primary.withValues(alpha: 0.45) : Colors.transparent,
+                  ),
+                  boxShadow: active
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: pal.isDark ? 0.28 : 0.06),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      item.icon,
+                      size: 16.5,
+                      color: active ? pal.primary : pal.textSecondary,
+                    ),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                          color: active ? pal.textPrimary : pal.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+//**************************************************************************
+// Tactile surface card distinguishing clickable interactive cards (hover   *
+// lift + accent border) from calm static information surfaces.            *
 //**************************************************************************
 class InteractiveSurfaceCard extends StatefulWidget {
   final Widget child;
@@ -171,37 +323,35 @@ class _InteractiveSurfaceCardState extends State<InteractiveSurfaceCard> {
   @override
   Widget build(BuildContext context) {
     final pal = LogScorePalette.of(context);
+    final isClickable = widget.onTap != null;
+    final activeHover = _hovered && isClickable;
     final baseBorder = widget.borderColor ?? pal.border;
-    final hoverBorder = pal.primary.withValues(alpha: 0.6);
+    final hoverBorder = pal.primary.withValues(alpha: 0.65);
 
     return MouseRegion(
-      cursor: widget.onTap != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
+      cursor: isClickable ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
-        transform: Matrix4.translationValues(
-          0,
-          (_hovered && widget.onTap != null) ? -3 : 0,
-          0,
-        ),
+        transform: Matrix4.translationValues(0, activeHover ? -3 : 0, 0),
         decoration: BoxDecoration(
           color: widget.backgroundColor ?? pal.surface,
           borderRadius: BorderRadius.circular(widget.borderRadius),
           border: Border.all(
-            color: (_hovered && widget.onTap != null) ? hoverBorder : baseBorder,
-            width: 1.1,
+            color: activeHover ? hoverBorder : baseBorder,
+            width: activeHover ? 1.3 : 1.05,
           ),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(
-                alpha: _hovered ? (pal.isDark ? 0.34 : 0.08) : (pal.isDark ? 0.18 : 0.03),
+                alpha: activeHover
+                    ? (pal.isDark ? 0.38 : 0.09)
+                    : (pal.isDark ? 0.22 : 0.035),
               ),
-              blurRadius: _hovered ? 24 : 12,
-              offset: Offset(0, _hovered ? 10 : 4),
+              blurRadius: activeHover ? 26 : 14,
+              offset: Offset(0, activeHover ? 11 : 4),
             ),
           ],
         ),
@@ -210,7 +360,7 @@ class _InteractiveSurfaceCardState extends State<InteractiveSurfaceCard> {
           borderRadius: BorderRadius.circular(widget.borderRadius),
           child: InkWell(
             borderRadius: BorderRadius.circular(widget.borderRadius),
-            hoverColor: pal.primary.withValues(alpha: 0.03),
+            hoverColor: isClickable ? pal.primary.withValues(alpha: 0.035) : Colors.transparent,
             onTap: widget.onTap,
             child: Padding(
               padding: widget.padding,
@@ -225,7 +375,7 @@ class _InteractiveSurfaceCardState extends State<InteractiveSurfaceCard> {
 
 //**************************************************************************
 // Android ZGS-Sodnik download card displaying a crisp scannable QR code   *
-// via qr_flutter alongside a direct APK download button.                  *
+// via qr_flutter alongside direct APK & Releases download actions.        *
 //**************************************************************************
 class ApkQrCard extends StatelessWidget {
   final bool compact;
@@ -236,7 +386,7 @@ class ApkQrCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = LogScorePalette.of(context);
     return InteractiveSurfaceCard(
-      padding: EdgeInsets.all(compact ? 20 : 26),
+      padding: EdgeInsets.all(compact ? 22 : 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -270,6 +420,7 @@ class ApkQrCard extends StatelessWidget {
                   ],
                 ),
               ),
+              const SectionBadge(label: 'ANDROID 10+'),
             ],
           ),
           const SizedBox(height: 18),
@@ -281,21 +432,43 @@ class ApkQrCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: pal.border),
+                  border: Border.all(color: pal.borderStrong),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
-                child: QrImageView(
-                  data: AppConfig.androidApkDownloadUrl,
-                  version: QrVersions.auto,
-                  size: compact ? 132 : 148,
-                  backgroundColor: Colors.white,
-                  eyeStyle: const QrEyeStyle(
-                    eyeShape: QrEyeShape.square,
-                    color: Color(0xFF1A1D1B),
-                  ),
-                  dataModuleStyle: const QrDataModuleStyle(
-                    dataModuleShape: QrDataModuleShape.square,
-                    color: Color(0xFF1A1D1B),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    QrImageView(
+                      data: AppConfig.androidApkDownloadUrl,
+                      version: QrVersions.auto,
+                      size: compact ? 132 : 148,
+                      backgroundColor: Colors.white,
+                      eyeStyle: const QrEyeStyle(
+                        eyeShape: QrEyeShape.square,
+                        color: Color(0xFF161B18),
+                      ),
+                      dataModuleStyle: const QrDataModuleStyle(
+                        dataModuleShape: QrDataModuleShape.square,
+                        color: Color(0xFF161B18),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'SKENIRAJ APK',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.9,
+                        color: Color(0xFF1E5B43),
+                      ),
+                    ),
+                  ],
                 ),
               );
 
@@ -303,19 +476,19 @@ class ApkQrCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Skeniraj s telefonom za prenos APK',
+                    'Neposreden prenos s telefonom',
                     style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14.5,
                       color: pal.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Usmerite kamero telefona v QR kodo za hiter prenos namestitvenega paketa iz namenskega repozitorija GitHub Releases.',
+                    'Usmerite kamero telefona v QR kodo za takojšen prenos namestitvenega paketa z namenskega repozitorija GitHub Releases.',
                     style: TextStyle(
-                      fontSize: 13,
-                      height: 1.45,
+                      fontSize: 13.5,
+                      height: 1.5,
                       color: pal.textSecondary,
                     ),
                   ),
@@ -340,6 +513,15 @@ class ApkQrCard extends StatelessWidget {
                         icon: const Icon(Icons.open_in_new_rounded, size: 16),
                         label: const Text('Releases'),
                       ),
+                      IconButton(
+                        tooltip: 'Kopiraj povezavo do APK',
+                        onPressed: () => ActionLinkHelper.copyWithToast(
+                          context,
+                          AppConfig.androidApkDownloadUrl,
+                          'Povezava za prenos ZGS-Sodnik APK je kopirana.',
+                        ),
+                        icon: Icon(Icons.copy_rounded, size: 18, color: pal.textSecondary),
+                      ),
                     ],
                   ),
                 ],
@@ -359,7 +541,7 @@ class ApkQrCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   qrBox,
-                  const SizedBox(width: 20),
+                  const SizedBox(width: 22),
                   Expanded(child: details),
                 ],
               );
@@ -384,7 +566,7 @@ class DesktopDownloadCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = LogScorePalette.of(context);
     return InteractiveSurfaceCard(
-      padding: EdgeInsets.all(compact ? 20 : 26),
+      padding: EdgeInsets.all(compact ? 22 : 26),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -422,34 +604,35 @@ class DesktopDownloadCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  SectionBadge(label: AppConfig.appVersion),
                 ],
               ),
               const SizedBox(height: 16),
               Text(
-                'Namestitveni paketi vključujejo vgrajeni lokalni HTTP strežnik, Wi-Fi Hotspot nadzor, Live TV prikazovalnik za projektor ter uradne izvoze Excel (.xlsx) in PDF.',
+                'Vključuje vgrajeni lokalni HTTP strežnik s SQLite WAL bazo, Wi-Fi Hotspot nadzor, spletno formo /prva-pomoc, Live TV za projektor ter uradne izvoze Excel (.xlsx) in PDF.',
                 style: TextStyle(
                   fontSize: 13.5,
-                  height: 1.5,
+                  height: 1.55,
                   color: pal.textSecondary,
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
                   color: pal.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: pal.border),
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.inventory_2_outlined, size: 16, color: pal.primary),
-                    const SizedBox(width: 8),
+                    Icon(Icons.inventory_2_outlined, size: 17, color: pal.primary),
+                    const SizedBox(width: 9),
                     Expanded(
                       child: Text(
-                        'Povezave vodijo na namenski repozitorij GitHub Releases (${AppConfig.appVersion}).',
+                        'Prenosne različice so objavljene v namenskem repozitoriju GitHub Releases (${AppConfig.appVersion}).',
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w600,
                           color: pal.textSecondary,
                         ),

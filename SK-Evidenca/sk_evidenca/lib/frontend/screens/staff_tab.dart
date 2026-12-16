@@ -143,8 +143,9 @@ class ZavihekOsebje extends StatelessWidget {
                   const SizedBox(height: 14),
                   SignaturePadWidget(
                     initialBase64: podpis,
-                    naslov: 'Podpis sodnika:',
+                    naslov: 'Podpis sodnika (vektorski za enotno QR):',
                     height: 120,
+                    exportVectorJson: true,
                     onSignatureChanged: (b64) => podpis = b64,
                   ),
                 ],
@@ -186,6 +187,41 @@ class ZavihekOsebje extends StatelessWidget {
     if (rezultat != null) {
       provider.dodajAliPosodobiSodnika(rezultat);
     }
+  }
+
+  // Odpre modalni dialog z enotno QR kodo za konkretnega sodnika ZGS.
+  Future<void> _pokaziQrSodnika(BuildContext context, SodnikZGS s) async {
+    final payload = provider.server.buildJudgeQrPayload(sodnik: s);
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.qr_code_2_rounded),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Enotna QR koda: ${s.polnoIme}')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            NativeQrCodeWidget(data: payload, size: 210),
+            const SizedBox(height: 12),
+            Text(
+              'Enota (OE): ${s.enota}\nWi-Fi: ${provider.server.hotspot.ssid}\nStrežnik: ${provider.server.currentIp}:${provider.server.port} • PIN ${provider.server.securityPin}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12.5),
+            ),
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Zapri'),
+          ),
+        ],
+      ),
+    );
   }
 
   // Dialog za dodajanje ali urejanje delavca/redarja (Oseba); kliče provider.dodajDelavca oz. posodobiDelavca.
@@ -311,7 +347,7 @@ class ZavihekOsebje extends StatelessWidget {
                       DataColumn(label: Text('Dejanja', style: TextStyle(fontWeight: FontWeight.bold))),
                     ],
                     rows: tekma.sodnikiZgs.map((s) {
-                      final podpisBytes = dekodirajBase64Sliko(s.podpisBase64);
+                      final hasSig = SignatureDisplayWidget.hasValidSignature(s.podpisBase64);
                       final pingStr = s.zadnjiPing != null
                           ? '${s.zadnjiPing!.hour.toString().padLeft(2, '0')}:${s.zadnjiPing!.minute.toString().padLeft(2, '0')}:${s.zadnjiPing!.second.toString().padLeft(2, '0')}'
                           : 'Ročni vnos';
@@ -343,12 +379,12 @@ class ZavihekOsebje extends StatelessWidget {
                             ),
                           ),
                           DataCell(
-                            podpisBytes != null
+                            hasSig
                                 ? Container(
                                     width: 72,
                                     height: 30,
                                     decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4)),
-                                    child: Image.memory(podpisBytes, fit: BoxFit.contain),
+                                    child: SignatureDisplayWidget(rawSignature: s.podpisBase64),
                                   )
                                 : const Text('-', style: TextStyle(color: Colors.grey)),
                           ),
@@ -356,6 +392,11 @@ class ZavihekOsebje extends StatelessWidget {
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                IconButton(
+                                  tooltip: 'Enotna QR koda',
+                                  icon: Icon(Icons.qr_code_2_rounded, color: cs.primary, size: 20),
+                                  onPressed: () => _pokaziQrSodnika(context, s),
+                                ),
                                 IconButton(
                                   tooltip: 'Uredi',
                                   icon: const Icon(Icons.edit_outlined, size: 19),

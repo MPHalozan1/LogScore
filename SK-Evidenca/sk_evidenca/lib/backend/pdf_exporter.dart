@@ -39,6 +39,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'models.dart';
 import 'pravilnik_presets.dart';
+import 'signature_vector_codec.dart';
 
 // Izvoznik PDF dokumentov v mapo Prenosi (Downloads).
 class PdfExporter {
@@ -109,6 +110,51 @@ class PdfExporter {
     return bytes != null ? pw.MemoryImage(bytes) : null;
   }
 
+  // Izriše podpis v PDF bodisi kot vektorski JSON (pw.CustomPaint) bodisi kot PNG base64.
+  static pw.Widget? _zgradiPodpisPdfWidget(String raw, double width, double height) {
+    final vec = SignatureVectorCodec.decode(raw);
+    if (vec != null) {
+      return pw.CustomPaint(
+        size: PdfPoint(width, height),
+        painter: (canvas, size) {
+          final sx = size.x / vec.width;
+          final sy = size.y / vec.height;
+          final scale = sx < sy ? sx : sy;
+          final dx = (size.x - vec.width * scale) / 2;
+          final dy = (size.y - vec.height * scale) / 2;
+          canvas
+            ..setStrokeColor(PdfColors.black)
+            ..setLineWidth(1.6)
+            ..setLineCap(PdfLineCap.round)
+            ..setLineJoin(PdfLineJoin.round);
+          for (final stroke in vec.strokes) {
+            if (stroke.isEmpty) continue;
+            // PDF Canvas uses bottom-left origin; flip Y from top-left canvas coords
+            final startX = dx + stroke.first.dx * scale;
+            final startY = size.y - (dy + stroke.first.dy * scale);
+            canvas.moveTo(startX, startY);
+            if (stroke.length == 1) {
+              canvas.lineTo(startX + 0.8, startY);
+            } else {
+              for (int i = 1; i < stroke.length; i++) {
+                canvas.lineTo(
+                  dx + stroke[i].dx * scale,
+                  size.y - (dy + stroke[i].dy * scale),
+                );
+              }
+            }
+            canvas.strokePath();
+          }
+        },
+      );
+    }
+    final img = _slikaIzBase64(raw);
+    if (img != null) {
+      return pw.Image(img, fit: pw.BoxFit.contain);
+    }
+    return null;
+  }
+
   //**************
   // Izvoz osebnega rezultatskega kartona tekmovalca s tehničnimi *
   // podatki, rezultatom ekipe in podpisano izjavo o odgovornosti *
@@ -141,7 +187,10 @@ class PdfExporter {
     final theme = fontRegular != null
         ? pw.ThemeData.withFont(base: fontRegular, bold: fontBold ?? fontRegular)
         : null;
-    final podpisImg = _slikaIzBase64(t.podpisIzjaveBase64);
+    final podpisWidget = _zgradiPodpisPdfWidget(t.podpisIzjaveBase64, 170, 55);
+    final ppList = tekma.prvaPomocZapisniki
+        .where((p) => p.tekmovalecId == t.id)
+        .toList();
 
     pdf.addPage(
       pw.Page(
@@ -250,7 +299,20 @@ class PdfExporter {
               pw.Divider(color: PdfColors.green700),
               pw.Text(s('Ekipa ${t.ekipa} je zbrala $tockeEkipe točk (mesto: $mestoEkipe.).'), style: const pw.TextStyle(fontSize: 11)),
             ],
-            if (podpisImg != null) ...[
+            if (ppList.isNotEmpty) ...[
+              pw.SizedBox(height: 14),
+              pw.Text(s('POSTAJA PRVA POMOČ (/prva-pomoc)'), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+              pw.Divider(color: PdfColors.green700),
+              pw.Text(
+                s(
+                  'Status: ${ppList.last.opravil ? 'OPRAVIL' : 'NI OPRAVIL'} (${ppList.last.tocke} t) • '
+                  'Ocenjevalec: ${ppList.last.ocenjevalecIme.isEmpty ? '-' : ppList.last.ocenjevalecIme}'
+                  '${ppList.last.opomba.isNotEmpty ? ' • Opomba: ${ppList.last.opomba}' : ''}',
+                ),
+                style: const pw.TextStyle(fontSize: 10),
+              ),
+            ],
+            if (podpisWidget != null) ...[
               pw.SizedBox(height: 18),
               pw.Text(s('Digitalni podpis izjave o odgovornosti:'), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
               pw.SizedBox(height: 4),
@@ -258,7 +320,7 @@ class PdfExporter {
                 height: 55,
                 width: 170,
                 decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400)),
-                child: pw.Image(podpisImg, fit: pw.BoxFit.contain),
+                child: podpisWidget,
               ),
             ],
             pw.Spacer(),
@@ -317,8 +379,8 @@ class PdfExporter {
         : null;
 
     for (final z in izbraniZapisniki) {
-      final podpisTek = _slikaIzBase64(z.podpisTekmovalcaBase64);
-      final podpisSod = _slikaIzBase64(z.podpisSodnikaBase64);
+      final podpisTek = _zgradiPodpisPdfWidget(z.podpisTekmovalcaBase64, 190, 60);
+      final podpisSod = _zgradiPodpisPdfWidget(z.podpisSodnikaBase64, 190, 60);
 
       pdf.addPage(
         pw.Page(
@@ -446,7 +508,7 @@ class PdfExporter {
                         width: 190,
                         height: 60,
                         decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400)),
-                        child: podpisTek != null ? pw.Image(podpisTek, fit: pw.BoxFit.contain) : pw.SizedBox(),
+                        child: podpisTek ?? pw.SizedBox(),
                       ),
                     ],
                   ),
@@ -458,7 +520,7 @@ class PdfExporter {
                         width: 190,
                         height: 60,
                         decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400)),
-                        child: podpisSod != null ? pw.Image(podpisSod, fit: pw.BoxFit.contain) : pw.SizedBox(),
+                        child: podpisSod ?? pw.SizedBox(),
                       ),
                     ],
                   ),

@@ -22,6 +22,8 @@
 //   - Syncs balonCasovnaMeja & balonTockePolj from SK-Evidenca KonfiguracijaPravil
 // ============================================================================
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -60,7 +62,9 @@ class _BalonZaslonState extends State<BalonZaslon> {
   bool _nedovoljenoUsmerjanje = false;
   VarnostneKazniModel _varnost = const VarnostneKazniModel();
   bool _imaObstojecZapisnik = false;
-  bool _imaSpremembe = false;
+  late String _zacetniVhodJson;
+  bool get _imaSpremembe =>
+      jsonEncode(_sestaviVhod().toJson()) != _zacetniVhodJson;
 
   @override
   void initState() {
@@ -87,6 +91,7 @@ class _BalonZaslonState extends State<BalonZaslon> {
         osebnaPrvaPomoc: widget.tekmovalec.imaPrvoPomoc,
       );
     }
+    _zacetniVhodJson = jsonEncode(_sestaviVhod().toJson());
   }
 
   // Serializes current UI state into BalonVhod for live scoring and persistence.
@@ -196,11 +201,7 @@ class _BalonZaslonState extends State<BalonZaslon> {
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
         ),
-        body: Listener(
-          onPointerDown: (_) {
-            if (!_imaSpremembe) _imaSpremembe = true;
-          },
-          child: Column(
+        body: Column(
             children: [
               RezultatHudVrstica(
                 prviNaslov: 'ZADETEK',
@@ -407,7 +408,6 @@ class _BalonZaslonState extends State<BalonZaslon> {
           ),
         ],
       ),
-        ),
       ),
     );
   }

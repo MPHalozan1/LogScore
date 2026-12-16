@@ -202,9 +202,13 @@ class EditorialMobileTheme {
     const border = Color(0xFF39463F);
     const ink = Color(0xFFF3F6F4);
     const secondary = Color(0xFFB4C2BA);
+    final hsl = HSLColor.fromColor(seedColor);
     final darkPrimary = seedColor.toARGB32() == 0xFF2D6A4F
-        ? const Color(0xFF40916C)
-        : seedColor;
+        ? const Color(0xFF4EC38E)
+        : hsl
+            .withLightness(hsl.lightness.clamp(0.56, 0.72))
+            .withSaturation(hsl.saturation.clamp(0.45, 0.85))
+            .toColor();
 
     final cs = ColorScheme.fromSeed(
       seedColor: darkPrimary,

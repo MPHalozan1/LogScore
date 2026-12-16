@@ -1008,6 +1008,7 @@ class MeritevPostavka {
 // - PdfIzvozBackend (official PDF Zapisnik I–VI & Zbirni karton).
 class MeritveniZapisnik {
   final String idZapisnika;
+  final String? clientUuid;
   final String tekmovalecId;
   final int startnaSt;
   final String imeTekmovalca;
@@ -1051,6 +1052,7 @@ class MeritveniZapisnik {
 
   MeritveniZapisnik({
     required this.idZapisnika,
+    this.clientUuid,
     required this.tekmovalecId,
     required this.startnaSt,
     required this.imeTekmovalca,
@@ -1094,6 +1096,7 @@ class MeritveniZapisnik {
   String get polnoImeSodnika => '$sodnikIme $sodnikPriimek'.trim();
 
   MeritveniZapisnik copyWith({
+    String? clientUuid,
     String? tekmovalecId,
     int? startnaSt,
     String? imeTekmovalca,
@@ -1103,6 +1106,8 @@ class MeritveniZapisnik {
     String? razlogPritozbe,
     String? podpisSodnikaBase64,
     String? podpisTekmovalcaBase64,
+    bool pocistiPodpisSodnika = false,
+    bool pocistiPodpisTekmovalca = false,
     String? sodnikIme,
     String? sodnikPriimek,
     String? sodnikEnota,
@@ -1120,6 +1125,7 @@ class MeritveniZapisnik {
   }) {
     return MeritveniZapisnik(
       idZapisnika: idZapisnika,
+      clientUuid: clientUuid ?? this.clientUuid,
       tekmovalecId: tekmovalecId ?? this.tekmovalecId,
       startnaSt: startnaSt ?? this.startnaSt,
       imeTekmovalca: imeTekmovalca ?? this.imeTekmovalca,
@@ -1152,9 +1158,12 @@ class MeritveniZapisnik {
       sodnikPriimek: sodnikPriimek ?? this.sodnikPriimek,
       sodnikEnota: sodnikEnota ?? this.sodnikEnota,
       sodnikVloga: sodnikVloga ?? this.sodnikVloga,
-      podpisSodnikaBase64: podpisSodnikaBase64 ?? this.podpisSodnikaBase64,
-      podpisTekmovalcaBase64:
-          podpisTekmovalcaBase64 ?? this.podpisTekmovalcaBase64,
+      podpisSodnikaBase64: pocistiPodpisSodnika
+          ? null
+          : (podpisSodnikaBase64 ?? this.podpisSodnikaBase64),
+      podpisTekmovalcaBase64: pocistiPodpisTekmovalca
+          ? null
+          : (podpisTekmovalcaBase64 ?? this.podpisTekmovalcaBase64),
       casovniZigIso: casovniZigIso ?? this.casovniZigIso,
       sinhronizirano: sinhronizirano ?? this.sinhronizirano,
     );
@@ -1164,6 +1173,7 @@ class MeritveniZapisnik {
   // and SharedPreferences 'cached_zapisniki_json').
   Map<String, dynamic> toJson() => <String, dynamic>{
         'idZapisnika': idZapisnika,
+        if (clientUuid != null && clientUuid!.isNotEmpty) 'client_uuid': clientUuid,
         'tekmovalecId': tekmovalecId,
         'startnaSt': startnaSt,
         'imeTekmovalca': imeTekmovalca,
@@ -1224,6 +1234,7 @@ class MeritveniZapisnik {
 
     return MeritveniZapisnik(
       idZapisnika: (json['idZapisnika'] ?? '').toString(),
+      clientUuid: (json['client_uuid'] ?? json['clientUuid'])?.toString(),
       tekmovalecId: (json['tekmovalecId'] ?? '').toString(),
       startnaSt: _asInt(json['startnaSt']),
       imeTekmovalca: (json['imeTekmovalca'] ?? '').toString(),

@@ -47,6 +47,8 @@ import 'package:flutter/foundation.dart';
 import 'hotspot_manager.dart';
 import 'models.dart';
 import 'pravilnik_presets.dart';
+import 'prva_pomoc_web_page.dart';
+import 'signature_vector_codec.dart';
 
 // Rezultat obdelave prejetega zapisnika s strani strežnika.
 // Vrne ga TekmovanjeProvider.obdelajPrejetiZapisnik() v obravnavo POST /api/rezultat,
@@ -57,12 +59,14 @@ class RezultatObdelave {
   final String sporocilo;
   final bool izgubaObracanjaLetveUveljavljena;
   final String tekmovalecId;
+  final bool duplikat;
 
   RezultatObdelave({
     required this.uspeh,
     required this.sporocilo,
     this.izgubaObracanjaLetveUveljavljena = false,
     this.tekmovalecId = '',
+    this.duplikat = false,
   });
 }
 
@@ -94,11 +98,13 @@ class LocalServerManager {
   final List<DnevnikVnosa> dnevnik = [];
 
   // Povratni klici na TekmovanjeProvider (povezani v konstruktorju TekmovanjeProvider):
-  final RezultatObdelave Function(Map<String, dynamic> data, String vir) onScoreUpdate;
+  final FutureOr<RezultatObdelave> Function(Map<String, dynamic> data, String vir) onScoreUpdate;
   final void Function(Map<String, dynamic> data, String clientIp) onJudgeLogin;
   final Map<String, dynamic> Function(Map<String, dynamic> data, String vir)? onOfflineCompetitorSync;
   final bool Function(Map<String, dynamic> data, String vir)? onCompetitorTechUpdate;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> data, String vir)? onPrvaPomocSubmit;
   final List<Tekmovalec> Function() getTekmovalci;
+  final List<PrvaPomocZapisnik> Function()? getPrvaPomocZapisniki;
   final KonfiguracijaTekmovanja Function() getKonfiguracija;
   final DateTime? Function() getDatumTekme;
   final ZadnjiLiveRezultat? Function() getZadnjiLiveRezultat;
@@ -111,7 +117,9 @@ class LocalServerManager {
     required this.onJudgeLogin,
     this.onOfflineCompetitorSync,
     this.onCompetitorTechUpdate,
+    this.onPrvaPomocSubmit,
     required this.getTekmovalci,
+    this.getPrvaPomocZapisniki,
     required this.getKonfiguracija,
     required this.getDatumTekme,
     required this.getZadnjiLiveRezultat,
@@ -127,15 +135,44 @@ class LocalServerManager {
     return fizicni.isNotEmpty ? fizicni : networkInterfaces;
   }
 
-  // JSON QR vsebina za neposreden priklop mobilne aplikacije ZGS-Sodnik:
-  // vključuje SSID in geslo PC Wi-Fi antene za samodejno povezavo telefona.
-  String get judgeQrPayload => jsonEncode({
-        'ssid': hotspot.ssid,
-        'wifiPass': hotspot.passphrase,
-        'ip': currentIp,
-        'port': port,
-        'pin': securityPin,
-      });
+  //************************************************************************
+  // Enotna QR JSON vsebina za neposreden priklop mobilne aplikacije        *
+  // ZGS-Sodnik (podpira tako splošno QR kot osebno QR sodnika z imenom,   *
+  // priimkom, OE in kompaktnim podpisom).                                 *
+  //************************************************************************
+  String buildJudgeQrPayload({SodnikZGS? sodnik}) {
+    final map = <String, dynamic>{
+      'server_url': 'http://$currentIp:$port',
+      'ip': currentIp,
+      'port': port,
+      'pin': securityPin,
+      'wifi_ssid': hotspot.ssid,
+      'wifi_password': hotspot.passphrase,
+      'ssid': hotspot.ssid,
+      'wifiPass': hotspot.passphrase,
+    };
+    if (sodnik != null) {
+      map['sodnikId'] = sodnik.sodnikId;
+      map['ime'] = sodnik.ime;
+      map['priimek'] = sodnik.priimek;
+      map['oe'] = sodnik.enota;
+      map['enota'] = sodnik.enota;
+      map['vloga'] = sodnik.vloga;
+      if (sodnik.discipline.isNotEmpty) {
+        map['discipline'] = sodnik.discipline;
+      }
+      if (sodnik.podpisBase64.isNotEmpty &&
+          SignatureVectorCodec.isVectorJson(sodnik.podpisBase64) &&
+          sodnik.podpisBase64.length <= 900) {
+        map['podpis'] = sodnik.podpisBase64;
+      }
+    }
+    return jsonEncode(map);
+  }
+
+  String get judgeQrPayload => buildJudgeQrPayload();
+
+  String get prvaPomocUrl => 'http://$currentIp:$port/prva-pomoc?pin=$securityPin';
 
   void nastaviPrikazNavideznihVmesnikov(bool prikazi) {
     showVirtualInterfaces = prikazi;
@@ -488,7 +525,7 @@ class LocalServerManager {
           request.response.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
           request.response.headers.set(
             'Access-Control-Allow-Headers',
-            'Origin, Content-Type, Authorization, X-Judge-Name, X-Judge-Id, X-Judge-Unit, X-Judge-Role',
+            'Origin, Content-Type, Authorization, X-Pin, X-Judge-Name, X-Judge-Id, X-Judge-Unit, X-Judge-Role',
           );
 
           if (request.method == 'OPTIONS') {
@@ -514,6 +551,105 @@ class LocalServerManager {
           //    domačo in ekipno lestvico ter zadnjim dogodkom za /live brskalnik.
           if (path == '/api/public_rezultati' && request.method == 'GET') {
             await _obdelajJavneRezultate(request);
+            return;
+          }
+
+          // 2b. GET /prva-pomoc: samostojna 100 % offline spletna forma za postajo Prve pomoči.
+          if (path == '/prva-pomoc' && request.method == 'GET') {
+            final konfig = getKonfiguracija();
+            request.response.statusCode = HttpStatus.ok;
+            request.response.headers.contentType = ContentType('text', 'html', charset: 'utf-8');
+            request.response.add(
+              utf8.encode(buildPrvaPomocHtml(competitionName: konfig.nazivTekmovanja)),
+            );
+            await request.response.close();
+            return;
+          }
+
+          // 2c. GET /api/prva-pomoc/tekmovalci & /api/prva-pomoc/zapisniki (PIN prek glave ali ?pin=).
+          if (path == '/api/prva-pomoc/tekmovalci' && request.method == 'GET') {
+            final pinCandidate = request.headers.value('Authorization') ??
+                request.headers.value('X-Pin') ??
+                request.uri.queryParameters['pin'];
+            if (!_jePinVeljaven(pinCandidate)) {
+              await _posljiJson(request, {'error': 'Neveljaven PIN.'}, status: HttpStatus.unauthorized);
+              return;
+            }
+            final seznam = List<Tekmovalec>.from(getTekmovalci())
+              ..sort((a, b) => a.startnaSt.compareTo(b.startnaSt));
+            final ppList = getPrvaPomocZapisniki?.call() ?? <PrvaPomocZapisnik>[];
+            await _posljiJson(request, {
+              'status': 'ok',
+              'tekmovalci': seznam.map((t) {
+                final zadnjiPp = ppList.where((p) => p.tekmovalecId == t.id).lastOrNull;
+                return {
+                  'id': t.id,
+                  'startnaSt': t.startnaSt,
+                  'ime': t.ime,
+                  'priimek': t.priimek,
+                  'ekipa': t.ekipa,
+                  'imaPrvoPomoc': t.imaPrvoPomoc,
+                  'prvaPomocOpravljena': zadnjiPp?.opravil == true,
+                  'prvaPomocTocke': zadnjiPp?.tocke ?? 0,
+                };
+              }).toList(),
+            });
+            return;
+          }
+
+          if (path == '/api/prva-pomoc/zapisniki' && request.method == 'GET') {
+            final pinCandidate = request.headers.value('Authorization') ??
+                request.headers.value('X-Pin') ??
+                request.uri.queryParameters['pin'];
+            if (!_jePinVeljaven(pinCandidate)) {
+              await _posljiJson(request, {'error': 'Neveljaven PIN.'}, status: HttpStatus.unauthorized);
+              return;
+            }
+            final ppList = getPrvaPomocZapisniki?.call() ?? <PrvaPomocZapisnik>[];
+            await _posljiJson(request, {
+              'status': 'ok',
+              'zapisniki': ppList.map((e) => e.toJson()).toList(),
+            });
+            return;
+          }
+
+          // 2d. POST /api/prva-pomoc: idempotentno shranjevanje pregleda Prve pomoči s podpisoma.
+          if (path == '/api/prva-pomoc' && request.method == 'POST') {
+            final content = await utf8.decoder.bind(request).join();
+            try {
+              final data = jsonDecode(content) as Map<String, dynamic>;
+              final pinCandidate = request.headers.value('Authorization') ??
+                  request.headers.value('X-Pin') ??
+                  request.uri.queryParameters['pin'] ??
+                  data['pin']?.toString();
+              if (!_jePinVeljaven(pinCandidate)) {
+                await _posljiJson(request, {'error': 'Neveljaven PIN.'}, status: HttpStatus.unauthorized);
+                return;
+              }
+              final handler = onPrvaPomocSubmit;
+              if (handler == null) {
+                await _posljiJson(request, {'error': 'Ni aktivnega tekmovanja.'}, status: HttpStatus.badRequest);
+                return;
+              }
+              final vir = (data['ocenjevalecIme'] ?? '').toString().trim().isNotEmpty
+                  ? data['ocenjevalecIme'].toString().trim()
+                  : clientIp;
+              final res = await handler(data, vir);
+              if (res['status'] != 'ok') {
+                await _posljiJson(request, res, status: HttpStatus.badRequest);
+                return;
+              }
+              if (res['duplicate'] != true) {
+                dodajVDnevnik('Prva pomoč ($vir): #${res['startnaSt'] ?? ''} ${res['tekmovalecIme'] ?? ''}');
+              }
+              await _posljiJson(request, res);
+            } catch (e) {
+              await _posljiJson(
+                request,
+                {'error': 'Neveljavni podatki Prve pomoči ($e).'},
+                status: HttpStatus.badRequest,
+              );
+            }
             return;
           }
 
@@ -631,7 +767,7 @@ class LocalServerManager {
                   ? sodnikPolno
                   : (judgeName.isNotEmpty ? judgeName : clientIp);
 
-              final res = onScoreUpdate(data, vir);
+              final res = await onScoreUpdate(data, vir);
               if (!res.uspeh) {
                 dodajVDnevnik(res.sporocilo, err: true);
                 await _posljiJson(
@@ -644,10 +780,14 @@ class LocalServerManager {
               if (res.tekmovalecId.isNotEmpty) {
                 zadnjiPosodobljenId = res.tekmovalecId;
               }
-              dodajVDnevnik(res.sporocilo, warn: res.izgubaObracanjaLetveUveljavljena);
+              if (!res.duplikat) {
+                dodajVDnevnik(res.sporocilo, warn: res.izgubaObracanjaLetveUveljavljena);
+              }
               await _posljiJson(request, {
                 'status': 'ok',
                 'info': res.sporocilo,
+                'idempotent': res.duplikat,
+                'duplicate': res.duplikat,
                 'izgubaObracanjaLetveUveljavljena': res.izgubaObracanjaLetveUveljavljena,
               });
             } catch (e) {

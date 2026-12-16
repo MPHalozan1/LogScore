@@ -525,6 +525,7 @@ class TehnicniPregledZage {
 // ZapisnikDetailDialog in tiska z PdfExporter.izvoziUradniZapisnikPDF().
 class ZapisnikDiscipline {
   String disciplinaId;
+  String? clientUuid;
   int tocke;
   double cas;
   double? stoparica1;
@@ -546,6 +547,7 @@ class ZapisnikDiscipline {
 
   ZapisnikDiscipline({
     required this.disciplinaId,
+    this.clientUuid,
     required this.tocke,
     required this.cas,
     this.stoparica1,
@@ -573,6 +575,7 @@ class ZapisnikDiscipline {
   // Serializacija elektronskega zapisnika discipline za lokalno shrambo in API odgovor.
   Map<String, dynamic> toJson() => {
         'disciplinaId': disciplinaId,
+        if (clientUuid != null && clientUuid!.isNotEmpty) 'client_uuid': clientUuid,
         'tocke': tocke,
         'cas': cas,
         'casSredinaPodrobnosti': {
@@ -676,6 +679,7 @@ class ZapisnikDiscipline {
 
     return ZapisnikDiscipline(
       disciplinaId: normalizirajDisciplinaId((j['disciplinaId'] ?? '').toString()),
+      clientUuid: (j['client_uuid'] ?? j['clientUuid'])?.toString(),
       tocke: ((j['tocke'] ?? j['skupajTock']) as num?)?.toInt() ?? 0,
       cas: ((j['cas'] ?? j['koncniCas']) as num?)?.toDouble() ?? 0.0,
       stoparica1: ((podrobnosti['stoparica1'] ?? j['cas1']) as num?)?.toDouble(),
@@ -1168,12 +1172,84 @@ class PovezanaNaprava {
   });
 }
 
+//**************************************************************************
+// Zapisnik spletne forme Prva pomoč (/prva-pomoc), shranjen v SQLite WAL *
+// z zaščito client_uuid idempotence ter vektorskima/PNG podpisoma.        *
+//**************************************************************************
+class PrvaPomocZapisnik {
+  String id;
+  String? clientUuid;
+  String tekmovalecId;
+  int startnaSt;
+  String tekmovalecIme;
+  bool imaOsebnoPrvoPomoc;
+  bool opravil;
+  int tocke;
+  String opomba;
+  String ocenjevalecIme;
+  String ocenjevalecEnota;
+  String podpisTekmovalca;
+  String podpisOcenjevalca;
+  DateTime casVpisa;
+
+  PrvaPomocZapisnik({
+    required this.id,
+    this.clientUuid,
+    required this.tekmovalecId,
+    this.startnaSt = 0,
+    this.tekmovalecIme = '',
+    this.imaOsebnoPrvoPomoc = true,
+    this.opravil = true,
+    this.tocke = 0,
+    this.opomba = '',
+    this.ocenjevalecIme = '',
+    this.ocenjevalecEnota = '',
+    this.podpisTekmovalca = '',
+    this.podpisOcenjevalca = '',
+    DateTime? casVpisa,
+  }) : casVpisa = casVpisa ?? DateTime.now();
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        if (clientUuid != null && clientUuid!.isNotEmpty) 'client_uuid': clientUuid,
+        'tekmovalecId': tekmovalecId,
+        'startnaSt': startnaSt,
+        'tekmovalecIme': tekmovalecIme,
+        'imaOsebnoPrvoPomoc': imaOsebnoPrvoPomoc,
+        'opravil': opravil,
+        'tocke': tocke,
+        'opomba': opomba,
+        'ocenjevalecIme': ocenjevalecIme,
+        'ocenjevalecEnota': ocenjevalecEnota,
+        'podpisTekmovalca': podpisTekmovalca,
+        'podpisOcenjevalca': podpisOcenjevalca,
+        'casVpisa': casVpisa.toIso8601String(),
+      };
+
+  factory PrvaPomocZapisnik.fromJson(Map<String, dynamic> j) => PrvaPomocZapisnik(
+        id: (j['id'] ?? '').toString(),
+        clientUuid: (j['client_uuid'] ?? j['clientUuid'])?.toString(),
+        tekmovalecId: (j['tekmovalecId'] ?? j['tekmovalec_id'] ?? '').toString(),
+        startnaSt: (j['startnaSt'] as num?)?.toInt() ?? 0,
+        tekmovalecIme: (j['tekmovalecIme'] ?? '').toString(),
+        imaOsebnoPrvoPomoc: j['imaOsebnoPrvoPomoc'] != false,
+        opravil: j['opravil'] != false,
+        tocke: (j['tocke'] as num?)?.toInt() ?? 0,
+        opomba: (j['opomba'] ?? '').toString(),
+        ocenjevalecIme: (j['ocenjevalecIme'] ?? '').toString(),
+        ocenjevalecEnota: (j['ocenjevalecEnota'] ?? '').toString(),
+        podpisTekmovalca: (j['podpisTekmovalca'] ?? '').toString(),
+        podpisOcenjevalca: (j['podpisOcenjevalca'] ?? '').toString(),
+        casVpisa: DateTime.tryParse((j['casVpisa'] ?? '').toString()) ?? DateTime.now(),
+      );
+}
+
 //**************
 // Model Tekmovanje združuje datum, konfiguracijo pravilnika, *
 // sodnike ZGS, delavce/redarje, tekmovalce in dnevnik sprememb *
 //**************
 // Korenski agregat posameznega tekmovanja v TekmovanjeProvider.zgodovina in
-// aktivnoTekmovanje. Perzistira se v SharedPreferences ('tekmovanja_zgodovina')
+// aktivnoTekmovanje. Perzistira se v SQLite WAL ('tekmovanja')
 // ter sinhronizira z --live-tv oknom prek sk_evidenca_live_sync.json.
 class Tekmovanje {
   String id;
@@ -1183,6 +1259,7 @@ class Tekmovanje {
   List<Oseba> delavci;
   List<Tekmovalec> tekmovalci;
   List<DnevnikVnosa> dnevnikSpremembe;
+  List<PrvaPomocZapisnik> prvaPomocZapisniki;
   bool isArchived;
 
   Tekmovanje({
@@ -1193,14 +1270,16 @@ class Tekmovanje {
     List<Oseba>? delavci,
     List<Tekmovalec>? tekmovalci,
     List<DnevnikVnosa>? dnevnikSpremembe,
+    List<PrvaPomocZapisnik>? prvaPomocZapisniki,
     this.isArchived = false,
   })  : konfiguracija = konfiguracija ?? KonfiguracijaTekmovanja.lokalno(),
         sodnikiZgs = sodnikiZgs ?? [],
         delavci = delavci ?? [],
         tekmovalci = tekmovalci ?? [],
-        dnevnikSpremembe = dnevnikSpremembe ?? [];
+        dnevnikSpremembe = dnevnikSpremembe ?? [],
+        prvaPomocZapisniki = prvaPomocZapisniki ?? [];
 
-  // Serializacija celotnega tekmovanja v JSON za SharedPreferences in live_sync datoteko.
+  // Serializacija celotnega tekmovanja v JSON za SQLite WAL in live_sync datoteko.
   Map<String, dynamic> toJson() => {
         'id': id,
         'datum': datum.toIso8601String(),
@@ -1209,6 +1288,7 @@ class Tekmovanje {
         'delavci': delavci.map((e) => e.toJson()).toList(),
         'tekmovalci': tekmovalci.map((t) => t.toJson()).toList(),
         'dnevnikSpremembe': dnevnikSpremembe.map((d) => d.toJson()).toList(),
+        'prvaPomocZapisniki': prvaPomocZapisniki.map((p) => p.toJson()).toList(),
         'isArchived': isArchived,
       };
 
@@ -1248,6 +1328,11 @@ class Tekmovanje {
       dnevnikSpremembe: (json['dnevnikSpremembe'] as List?)
               ?.whereType<Map>()
               .map((d) => DnevnikVnosa.fromJson(Map<String, dynamic>.from(d)))
+              .toList() ??
+          [],
+      prvaPomocZapisniki: (json['prvaPomocZapisniki'] as List?)
+              ?.whereType<Map>()
+              .map((p) => PrvaPomocZapisnik.fromJson(Map<String, dynamic>.from(p)))
               .toList() ??
           [],
       isArchived: json['isArchived'] == true,

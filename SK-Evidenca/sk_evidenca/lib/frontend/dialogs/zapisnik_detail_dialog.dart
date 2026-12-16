@@ -24,7 +24,6 @@
 // (meritve, štoparici, kazenske točke, oba podpisa, izvoz uradnega PDF) *
 //**************
 
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../backend/models.dart';
 import '../../backend/pravilnik_presets.dart';
@@ -46,6 +45,9 @@ class ZapisnikDetailDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final zapList = tekmovalec.zapisniki.values.toList();
+    final ppList = (provider.aktivnoTekmovanje?.prvaPomocZapisniki ?? [])
+        .where((p) => p.tekmovalecId == tekmovalec.id)
+        .toList();
     final cs = Theme.of(context).colorScheme;
 
     return Dialog(
@@ -106,7 +108,7 @@ class ZapisnikDetailDialog extends StatelessWidget {
             ),
 
             Expanded(
-              child: zapList.isEmpty
+              child: (zapList.isEmpty && ppList.isEmpty)
                   ? const Center(
                       child: Padding(
                         padding: EdgeInsets.all(32),
@@ -120,12 +122,78 @@ class ZapisnikDetailDialog extends StatelessWidget {
                   // Seznam kartic zapisnikov; ob izgubi obračanja letve (pravilnik ZGS) je rob kartice rdeč.
                   : ListView.separated(
                       padding: const EdgeInsets.all(18),
-                      itemCount: zapList.length,
+                      itemCount: zapList.length + ppList.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (ctx, i) {
+                        if (i >= zapList.length) {
+                          final pp = ppList[i - zapList.length];
+                          final hasTek = SignatureDisplayWidget.hasValidSignature(pp.podpisTekmovalca);
+                          final hasOcn = SignatureDisplayWidget.hasValidSignature(pp.podpisOcenjevalca);
+                          return TacticalCard(
+                            padding: const EdgeInsets.all(16),
+                            borderColor: pp.opravil ? Colors.green.withValues(alpha: 0.6) : Colors.orange,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    const Icon(Icons.medical_services_outlined, size: 20, color: Colors.teal),
+                                    const Text(
+                                      'Postaja: Prva pomoč (/prva-pomoc)',
+                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                    ),
+                                    TacticalStatusBadge(
+                                      label: pp.opravil ? 'OPRAVIL (${pp.tocke} t)' : 'NI OPRAVIL',
+                                      color: pp.opravil ? Colors.green : Colors.redAccent,
+                                      filled: true,
+                                    ),
+                                    TacticalStatusBadge(
+                                      label: pp.imaOsebnoPrvoPomoc ? 'Osebna 1. pomoč: DA' : 'Osebna 1. pomoč: NE',
+                                      color: pp.imaOsebnoPrvoPomoc ? cs.primary : Colors.orange,
+                                    ),
+                                  ],
+                                ),
+                                const Divider(height: 16),
+                                Text(
+                                  'Ocenjevalec: ${pp.ocenjevalecIme.isEmpty ? '-' : pp.ocenjevalecIme}'
+                                  '${pp.ocenjevalecEnota.isNotEmpty ? ' (${pp.ocenjevalecEnota})' : ''}',
+                                ),
+                                if (pp.opomba.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text('Opomba: ${pp.opomba}', style: const TextStyle(fontStyle: FontStyle.italic)),
+                                ],
+                                if (hasTek || hasOcn) ...[
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      if (hasTek)
+                                        Expanded(
+                                          child: _PodpisPredogled(
+                                            naslov: 'Podpis tekmovalca',
+                                            rawSignature: pp.podpisTekmovalca,
+                                          ),
+                                        ),
+                                      if (hasTek && hasOcn) const SizedBox(width: 12),
+                                      if (hasOcn)
+                                        Expanded(
+                                          child: _PodpisPredogled(
+                                            naslov: 'Podpis ocenjevalca',
+                                            rawSignature: pp.podpisOcenjevalca,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        }
                         final z = zapList[i];
-                        final pTek = dekodirajBase64Sliko(z.podpisTekmovalcaBase64);
-                        final pSod = dekodirajBase64Sliko(z.podpisSodnikaBase64);
+                        final hasTek = SignatureDisplayWidget.hasValidSignature(z.podpisTekmovalcaBase64);
+                        final hasSod = SignatureDisplayWidget.hasValidSignature(z.podpisSodnikaBase64);
                         return TacticalCard(
                           padding: const EdgeInsets.all(16),
                           borderColor: z.izgubaObracanjaLetve ? Colors.redAccent : null,
@@ -222,19 +290,25 @@ class ZapisnikDetailDialog extends StatelessWidget {
                                 const SizedBox(height: 8),
                                 Text('Opomba: ${z.opomba}', style: const TextStyle(fontStyle: FontStyle.italic)),
                               ],
-                              // Prikaz dekodiranih PNG podpisov tekmovalca in sodnika iz ZGS-Sodnik.
-                              if (pTek != null || pSod != null) ...[
+                              // Prikaz dekodiranih podpisov (vektorski JSON ali PNG Base64) iz ZGS-Sodnik.
+                              if (hasTek || hasSod) ...[
                                 const SizedBox(height: 12),
                                 Row(
                                   children: [
-                                    if (pTek != null)
+                                    if (hasTek)
                                       Expanded(
-                                        child: _PodpisPredogled(naslov: 'Podpis tekmovalca', bytes: pTek),
+                                        child: _PodpisPredogled(
+                                          naslov: 'Podpis tekmovalca',
+                                          rawSignature: z.podpisTekmovalcaBase64,
+                                        ),
                                       ),
-                                    if (pTek != null && pSod != null) const SizedBox(width: 12),
-                                    if (pSod != null)
+                                    if (hasTek && hasSod) const SizedBox(width: 12),
+                                    if (hasSod)
                                       Expanded(
-                                        child: _PodpisPredogled(naslov: 'Podpis sodnika', bytes: pSod),
+                                        child: _PodpisPredogled(
+                                          naslov: 'Podpis sodnika',
+                                          rawSignature: z.podpisSodnikaBase64,
+                                        ),
                                       ),
                                   ],
                                 ),
@@ -252,12 +326,12 @@ class ZapisnikDetailDialog extends StatelessWidget {
   }
 }
 
-// Pomožna kartica za prikaz enega dekodiranega Base64 podpisa na beli podlagi.
+// Pomožna kartica za prikaz vektorskega ali Base64 PNG podpisa na beli podlagi.
 class _PodpisPredogled extends StatelessWidget {
   final String naslov;
-  final Uint8List bytes;
+  final String rawSignature;
 
-  const _PodpisPredogled({required this.naslov, required this.bytes});
+  const _PodpisPredogled({required this.naslov, required this.rawSignature});
 
   @override
   Widget build(BuildContext context) {
@@ -274,7 +348,7 @@ class _PodpisPredogled extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: Colors.grey.shade400),
           ),
-          child: Image.memory(bytes, fit: BoxFit.contain),
+          child: SignatureDisplayWidget(rawSignature: rawSignature),
         ),
       ],
     );

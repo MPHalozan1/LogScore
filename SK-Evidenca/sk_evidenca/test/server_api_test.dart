@@ -293,4 +293,128 @@ void main() {
       await provider.server.stop();
     }
   });
+
+  test('Preveri SQLite WAL, idempotentnost client_uuid, enotno QR in spletno formo /prva-pomoc', () async {
+    final provider = TekmovanjeProvider(initAsync: false);
+    await provider.initDatabase(inMemory: true);
+
+    final t1 = Tekmovalec(
+      id: 'tek-pp-1',
+      startnaSt: 7,
+      ime: 'Luka',
+      priimek: 'Kovač',
+      ekipa: 'ZGS KE Celje',
+      izjavaPodpisana: true,
+    );
+    provider.ustvariNovoTekmovanje(
+      DateTime(2026, 6, 10),
+      [
+        SodnikZGS(
+          sodnikId: 'sod-qr-1',
+          ime: 'Anton',
+          priimek: 'Černe',
+          enota: 'ZGS KE Postojna',
+          vloga: 'Vodja discipline',
+          discipline: ['komb_rez'],
+          podpisBase64: '{"v":1,"w":440,"h":145,"s":[[[10,20],[120,45]]]}',
+        ),
+      ],
+      [],
+      [t1],
+      konfiguracija: KonfiguracijaTekmovanja.drzavno(),
+      izzrebajStartneStevilke: false,
+    );
+
+    await provider.server.start('2468', customPort: 0, skipInterfaceScan: true);
+    final port = provider.server.port;
+    final client = HttpClient();
+
+    try {
+      // 1. Enotna QR koda za sodnika vsebuje nove in združljive ključe
+      final sodnik = provider.aktivnoTekmovanje!.sodnikiZgs.first;
+      final qrJson = jsonDecode(
+        provider.server.buildJudgeQrPayload(sodnik: sodnik),
+      ) as Map<String, dynamic>;
+      expect(qrJson['pin'], '2468');
+      expect(qrJson['port'], port);
+      expect((qrJson['server_url'] ?? '').toString().startsWith('http://'), true);
+      expect(qrJson.containsKey('wifi_ssid'), true);
+      expect(qrJson.containsKey('wifi_password'), true);
+      expect(qrJson['ime'], 'Anton');
+      expect(qrJson['priimek'], 'Černe');
+      expect(qrJson['oe'], 'ZGS KE Postojna');
+      expect((qrJson['podpis'] ?? '').toString().contains('"s"'), true);
+
+      // 2. Idempotentnost POST /api/rezultat s client_uuid
+      const uuid1 = 'burst-uuid-0001';
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final req = await client.post('127.0.0.1', port, '/api/rezultat');
+        req.headers.set('Authorization', 'Bearer 2468');
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode({
+          'client_uuid': uuid1,
+          'tekmovalecId': 'tek-pp-1',
+          'startnaSt': 7,
+          'disciplinaId': 'komb_rez',
+          'tocke': 184,
+          'cas': 23.1,
+        })));
+        final res = await req.close();
+        expect(res.statusCode, HttpStatus.ok);
+        final body = jsonDecode(await utf8.decoder.bind(res).join()) as Map<String, dynamic>;
+        expect(body['status'], 'ok');
+        expect(body['duplicate'], attempt == 1);
+      }
+      expect(provider.zadnjiRezultatiFeed.length, 1);
+
+      // 3. GET /prva-pomoc vrne popolnoma offline HTML dokument
+      var req = await client.get('127.0.0.1', port, '/prva-pomoc');
+      var res = await req.close();
+      expect(res.statusCode, HttpStatus.ok);
+      final html = await utf8.decoder.bind(res).join();
+      expect(html.contains('Prva pomoč'), true);
+      expect(html.contains('sigComp'), true);
+      expect(html.contains('http://cdn'), false);
+
+      // 4. GET /api/prva-pomoc/tekmovalci z veljavnim ?pin=
+      req = await client.get('127.0.0.1', port, '/api/prva-pomoc/tekmovalci?pin=2468');
+      res = await req.close();
+      expect(res.statusCode, HttpStatus.ok);
+      final ppListJson = jsonDecode(await utf8.decoder.bind(res).join()) as Map<String, dynamic>;
+      expect((ppListJson['tekmovalci'] as List).length, 1);
+
+      // 5. Idempotentnost POST /api/prva-pomoc z client_uuid
+      const ppUuid = 'pp-uuid-9991';
+      for (int attempt = 0; attempt < 2; attempt++) {
+        req = await client.post('127.0.0.1', port, '/api/prva-pomoc');
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode({
+          'pin': '2468',
+          'client_uuid': ppUuid,
+          'tekmovalecId': 'tek-pp-1',
+          'imaOsebnoPrvoPomoc': true,
+          'opravil': true,
+          'tocke': 20,
+          'ocenjevalecIme': 'dr. Petra Kos',
+          'ocenjevalecEnota': 'Rdeči križ',
+          'podpisTekmovalca': '{"v":1,"w":300,"h":155,"s":[[[10,50],[120,60]]]}',
+          'podpisOcenjevalca': '{"v":1,"w":300,"h":155,"s":[[[20,40],[140,70]]]}',
+        })));
+        res = await req.close();
+        expect(res.statusCode, HttpStatus.ok);
+        final body = jsonDecode(await utf8.decoder.bind(res).join()) as Map<String, dynamic>;
+        expect(body['status'], 'ok');
+        expect(body['duplicate'], attempt == 1);
+      }
+
+      expect(provider.aktivnoTekmovanje!.prvaPomocZapisniki.length, 1);
+      expect(provider.aktivnoTekmovanje!.prvaPomocZapisniki.first.tocke, 20);
+      final loaded = await provider.databaseHelper.loadTekmovanja();
+      expect(loaded.isNotEmpty, true);
+    } finally {
+      client.close(force: true);
+      await provider.server.stop();
+      await provider.databaseHelper.close();
+    }
+  });
 }

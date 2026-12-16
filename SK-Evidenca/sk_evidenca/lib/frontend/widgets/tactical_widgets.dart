@@ -39,6 +39,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:provider/provider.dart';
 import '../../backend/pravilnik_presets.dart';
+import '../../backend/signature_vector_codec.dart';
 import '../../backend/tekmovanje_provider.dart';
 import '../theme.dart';
 
@@ -330,6 +331,7 @@ class SignaturePadWidget extends StatefulWidget {
   final String naslov;
   final ValueChanged<String> onSignatureChanged;
   final double height;
+  final bool exportVectorJson;
 
   const SignaturePadWidget({
     super.key,
@@ -337,6 +339,7 @@ class SignaturePadWidget extends StatefulWidget {
     required this.naslov,
     required this.onSignatureChanged,
     this.height = 145,
+    this.exportVectorJson = false,
   });
 
   @override
@@ -363,12 +366,19 @@ class _SignaturePadWidgetState extends State<SignaturePadWidget> {
     }
   }
 
-  // Skalira vse zajete poteze (_strokes) na fiksno platno 480x180 z belim ozadjem,
-  // pretvori v PNG bajte in preko onSignatureChanged vrne Base64 niz klicatelju.
+  // Skalira vse zajete poteze (_strokes) v kompakten vektorski JSON ali
+  // 480x180 PNG base64 in vrne niz klicatelju preko onSignatureChanged.
   Future<void> _izvoziPng() async {
     if (_strokes.isEmpty) {
       _savedBase64 = '';
       widget.onSignatureChanged('');
+      return;
+    }
+
+    if (widget.exportVectorJson) {
+      final vecJson = SignatureVectorCodec.encodeStrokes(_strokes, _canvasSize);
+      _savedBase64 = vecJson;
+      widget.onSignatureChanged(vecJson);
       return;
     }
 
@@ -426,8 +436,11 @@ class _SignaturePadWidgetState extends State<SignaturePadWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final existingBytes = _strokes.isEmpty ? dekodirajBase64Sliko(_savedBase64) : null;
-    final hasSignature = _strokes.isNotEmpty || existingBytes != null;
+    final existingVector = _strokes.isEmpty ? SignatureVectorCodec.decode(_savedBase64) : null;
+    final existingBytes = (_strokes.isEmpty && existingVector == null)
+        ? dekodirajBase64Sliko(_savedBase64)
+        : null;
+    final hasSignature = _strokes.isNotEmpty || existingVector != null || existingBytes != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -490,7 +503,11 @@ class _SignaturePadWidgetState extends State<SignaturePadWidget> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (existingBytes != null)
+                      if (existingVector != null)
+                        CustomPaint(
+                          painter: _VectorSignaturePainter(existingVector),
+                        )
+                      else if (existingBytes != null)
                         Image.memory(existingBytes, fit: BoxFit.contain)
                       else if (_strokes.isEmpty)
                         Center(
@@ -523,6 +540,81 @@ class _SignaturePadWidgetState extends State<SignaturePadWidget> {
         ),
       ],
     );
+  }
+}
+
+// CustomPainter za izris vektorskega podpisa iz SignatureVectorCodec.
+class _VectorSignaturePainter extends CustomPainter {
+  final VectorSignatureData data;
+
+  const _VectorSignaturePainter(this.data);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (data.strokes.isEmpty || data.width <= 0 || data.height <= 0) return;
+    final sx = size.width / data.width;
+    final sy = size.height / data.height;
+    final scale = sx < sy ? sx : sy;
+    final dx = (size.width - data.width * scale) / 2;
+    final dy = (size.height - data.height * scale) / 2;
+
+    final paint = Paint()
+      ..color = const Color(0xFF0E1B12)
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    for (final stroke in data.strokes) {
+      if (stroke.isEmpty) continue;
+      if (stroke.length == 1) {
+        canvas.drawCircle(
+          Offset(dx + stroke.first.dx * scale, dy + stroke.first.dy * scale),
+          1.4,
+          paint,
+        );
+      } else {
+        final path = Path()
+          ..moveTo(dx + stroke.first.dx * scale, dy + stroke.first.dy * scale);
+        for (int i = 1; i < stroke.length; i++) {
+          path.lineTo(dx + stroke[i].dx * scale, dy + stroke[i].dy * scale);
+        }
+        canvas.drawPath(path, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _VectorSignaturePainter oldDelegate) =>
+      oldDelegate.data != data;
+}
+
+//**************************************************************************
+// Unified read-only signature renderer accepting either compact vector     *
+// JSON or legacy PNG base64 without throwing on malformed input.          *
+//**************************************************************************
+class SignatureDisplayWidget extends StatelessWidget {
+  final String rawSignature;
+
+  const SignatureDisplayWidget({super.key, required this.rawSignature});
+
+  static bool hasValidSignature(String raw) {
+    if (raw.trim().isEmpty) return false;
+    return SignatureVectorCodec.decode(raw) != null ||
+        dekodirajBase64Sliko(raw) != null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vec = SignatureVectorCodec.decode(rawSignature);
+    if (vec != null) {
+      return CustomPaint(painter: _VectorSignaturePainter(vec));
+    }
+    final bytes = dekodirajBase64Sliko(rawSignature);
+    if (bytes != null) {
+      return Image.memory(bytes, fit: BoxFit.contain);
+    }
+    return const SizedBox.shrink();
   }
 }
 

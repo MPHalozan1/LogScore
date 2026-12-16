@@ -22,6 +22,8 @@
 //   - Receives izgubaObracanjaLetve flag propagated from Disciplines II & III via TekmovalecModel
 // ============================================================================
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -62,7 +64,9 @@ class _ObracanjeLetveZaslonState extends State<ObracanjeLetveZaslon> {
   VarnostneKazniModel _varnost = const VarnostneKazniModel();
 
   bool _imaObstojecZapisnik = false;
-  bool _imaSpremembe = false;
+  late String _zacetniVhodJson;
+  bool get _imaSpremembe =>
+      jsonEncode(_sestaviVhod().toJson()) != _zacetniVhodJson;
 
   @override
   void initState() {
@@ -98,6 +102,7 @@ class _ObracanjeLetveZaslonState extends State<ObracanjeLetveZaslon> {
         osebnaPrvaPomoc: widget.tekmovalec.imaPrvoPomoc,
       );
     }
+    _zacetniVhodJson = jsonEncode(_sestaviVhod().toJson());
   }
 
   // Serializes current UI state into ObracanjeLetveVhod for live calculation and JSON persistence.
@@ -199,11 +204,7 @@ class _ObracanjeLetveZaslonState extends State<ObracanjeLetveZaslon> {
             style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
           ),
         ),
-        body: Listener(
-          onPointerDown: (_) {
-            if (!_imaSpremembe) _imaSpremembe = true;
-          },
-          child: Column(
+        body: Column(
             children: [
           RezultatHudVrstica(
             tockeCas: rez.tockeCas,
@@ -401,7 +402,6 @@ class _ObracanjeLetveZaslonState extends State<ObracanjeLetveZaslon> {
           ),
         ],
       ),
-        ),
       ),
     );
   }

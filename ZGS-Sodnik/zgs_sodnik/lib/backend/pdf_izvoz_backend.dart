@@ -36,6 +36,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'models.dart';
+import 'signature_vector.dart';
 
 // Stateless PDF generation utility with in-memory font theme caching.
 // Bundled Roboto TTF assets guarantee 100% offline operation in forest venues
@@ -73,6 +74,50 @@ class PdfIzvozBackend {
     } catch (_) {
       return null;
     }
+  }
+
+  // Izriše vektorski JSON podpis preko pw.CustomPaint ali PNG Base64 sliko.
+  static pw.Widget? _zgradiPodpisPdf(String? raw, {double width = 175, double height = 42}) {
+    final vec = SignatureVectorCodec.decode(raw);
+    if (vec != null) {
+      return pw.CustomPaint(
+        size: PdfPoint(width, height),
+        painter: (canvas, size) {
+          final sx = size.x / vec.width;
+          final sy = size.y / vec.height;
+          final scale = sx < sy ? sx : sy;
+          final dx = (size.x - vec.width * scale) / 2;
+          final dy = (size.y - vec.height * scale) / 2;
+          canvas
+            ..setStrokeColor(PdfColors.black)
+            ..setLineWidth(1.5)
+            ..setLineCap(PdfLineCap.round)
+            ..setLineJoin(PdfLineJoin.round);
+          for (final stroke in vec.strokes) {
+            if (stroke.isEmpty) continue;
+            final x0 = dx + stroke.first.dx * scale;
+            final y0 = size.y - (dy + stroke.first.dy * scale);
+            canvas.moveTo(x0, y0);
+            if (stroke.length == 1) {
+              canvas.lineTo(x0 + 0.8, y0);
+            } else {
+              for (int i = 1; i < stroke.length; i++) {
+                canvas.lineTo(
+                  dx + stroke[i].dx * scale,
+                  size.y - (dy + stroke[i].dy * scale),
+                );
+              }
+            }
+            canvas.strokePath();
+          }
+        },
+      );
+    }
+    final img = _slikaIzBase64(raw);
+    if (img != null) {
+      return pw.Image(img, height: height, fit: pw.BoxFit.contain);
+    }
+    return null;
   }
 
   // Oblikuje ISO časovni žig v berljiv slovenski datum in uro
@@ -374,8 +419,8 @@ class PdfIzvozBackend {
     final bool jePrva = z.disciplinaId == 'obr_letve';
     final varnostnePostavke =
         z.varnostneKazni.vPostavkeZapisnika(jePrvaDisciplina: jePrva);
-    final slikaSodnika = _slikaIzBase64(z.podpisSodnikaBase64);
-    final slikaTekmovalca = _slikaIzBase64(z.podpisTekmovalcaBase64);
+    final slikaSodnika = _zgradiPodpisPdf(z.podpisSodnikaBase64, width: 175, height: 42);
+    final slikaTekmovalca = _zgradiPodpisPdf(z.podpisTekmovalcaBase64, width: 175, height: 42);
 
     return <pw.Widget>[
       _zgradiGlavoDokumenta(
@@ -653,19 +698,14 @@ class PdfIzvozBackend {
                                 ),
                               ),
                             )
-                          : (slikaTekmovalca != null
-                              ? pw.Image(
-                                  slikaTekmovalca,
-                                  height: 42,
-                                  fit: pw.BoxFit.contain,
-                                )
-                              : pw.Text(
-                                  '(brez podpisa)',
-                                  style: const pw.TextStyle(
-                                    fontSize: 8,
-                                    color: PdfColors.grey600,
-                                  ),
-                                )),
+                          : (slikaTekmovalca ??
+                              pw.Text(
+                                '(brez podpisa)',
+                                style: const pw.TextStyle(
+                                  fontSize: 8,
+                                  color: PdfColors.grey600,
+                                ),
+                              )),
                     ),
                     pw.Divider(height: 4, thickness: 0.6),
                     pw.Text(
@@ -707,19 +747,14 @@ class PdfIzvozBackend {
                     pw.Container(
                       height: 44,
                       alignment: pw.Alignment.center,
-                      child: slikaSodnika != null
-                          ? pw.Image(
-                              slikaSodnika,
-                              height: 42,
-                              fit: pw.BoxFit.contain,
-                            )
-                          : pw.Text(
-                              '(brez podpisa)',
-                              style: const pw.TextStyle(
-                                fontSize: 8,
-                                color: PdfColors.grey600,
-                              ),
+                      child: slikaSodnika ??
+                          pw.Text(
+                            '(brez podpisa)',
+                            style: const pw.TextStyle(
+                              fontSize: 8,
+                              color: PdfColors.grey600,
                             ),
+                          ),
                     ),
                     pw.Divider(height: 4, thickness: 0.6),
                     pw.Text(

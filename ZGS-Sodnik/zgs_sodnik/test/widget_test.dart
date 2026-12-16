@@ -15,13 +15,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zgs_sodnik/backend/models.dart';
 import 'package:zgs_sodnik/backend/povezava_backend.dart';
 import 'package:zgs_sodnik/frontend/editorial_theme.dart';
+import 'package:zgs_sodnik/frontend/podpis_dialog_frontend.dart';
 import 'package:zgs_sodnik/frontend/povezava_frontend.dart';
 import 'package:zgs_sodnik/main.dart';
 
 void main() {
-  test('Preveri razčlenjevanje QR kode iz SK-Evidence', () {
+  test('Preveri razčlenjevanje enotne QR kode iz SK-Evidence (vključno s profilom)', () {
     final ok = PovezavaProvider.parsirajQrKodo(
-      '{"ip":"192.168.137.1","port":8080,"pin":"5678","ssid":"LogScore-AP","wifiPass":"Gozd2026"}',
+      '{"ip":"192.168.137.1","port":8080,"pin":"5678","wifi_ssid":"LogScore-AP","wifi_password":"Gozd2026","ime":"Janez","priimek":"Kranjec","oe":"OE Maribor","vloga":"Glavni sodnik","discipline":["zasek","balon"],"podpis":"{\\"v\\":1,\\"w\\":340,\\"h\\":150,\\"s\\":[[[10,20],[60,55]]]}"}',
     );
     expect(ok, isNotNull);
     expect(ok!.ip, '192.168.137.1');
@@ -29,6 +30,12 @@ void main() {
     expect(ok.pin, '5678');
     expect(ok.ssid, 'LogScore-AP');
     expect(ok.wifiPass, 'Gozd2026');
+    expect(ok.ime, 'Janez');
+    expect(ok.priimek, 'Kranjec');
+    expect(ok.oe, 'OE Maribor');
+    expect(ok.vloga, 'Glavni sodnik');
+    expect(ok.discipline, <String>['zasek', 'balon']);
+    expect(ok.podpis, contains('"v":1'));
 
     expect(PovezavaProvider.parsirajQrKodo('neveljaven tekst'), isNull);
     expect(PovezavaProvider.parsirajQrKodo('{"port":8080}'), isNull);
@@ -237,61 +244,153 @@ void main() {
     }
   });
 
-  test('Offline vnos, urejanje, brisanje in ohranitev terenskih tekmovalcev', () async {
+  test('Offline vrsta Wi-Fi Burst ustvari client_uuid in izvede burst brez podvajanja', () async {
     SharedPreferences.setMockInitialValues({});
     final provider = PovezavaProvider(avtoSync: false, initAsync: false);
-
-    // Prazno ime vrže ArgumentError
-    await expectLater(
-      provider.dodajAliUrediTekmovalcaLokalno(
-        startnaSt: 1,
-        ime: '',
+    await provider.shraniProfilSodnika(
+      const SodnikProfil(
+        sodnikId: 'sod-burst',
+        ime: 'Miha',
         priimek: 'Novak',
+        enota: 'OE Celje',
+        vloga: 'Glavni sodnik',
       ),
-      throwsArgumentError,
     );
 
-    final t1 = await provider.dodajAliUrediTekmovalcaLokalno(
-      startnaSt: 12,
-      ime: 'Tomaž',
-      priimek: 'Kranjc',
-      ekipa: 'SK Pohorje',
-      steviloMatic: 1,
-      skupinaZage: 1,
-      imaPrvoPomoc: true,
+    final zap = MeritveniZapisnik(
+      idZapisnika: 't7_zasek',
+      tekmovalecId: 't7',
+      startnaSt: 7,
+      imeTekmovalca: 'Boštjan',
+      priimekTekmovalca: 'Kovač',
+      ekipa: 'EKIPA A',
+      disciplinaId: 'zasek',
+      zapisnikOznaka: 'Zapisnik IV',
+      disciplinaNaziv: 'Zasek in podžagovanje',
+      cas1: 88.5,
+      cas2: null,
+      uporabljenaSredina: false,
+      koncniCas: 88.5,
+      osebnaPrvaPomoc: true,
+      skupinaZageAliMaticOpis: 'Skupina II (≥ 56 cm³)',
+      postavkeMeritev: const <MeritevPostavka>[],
+      varnostneKazni: const VarnostneKazniModel(),
+      suroveStanjeJson: const <String, dynamic>{},
+      tockeCas: 55,
+      tockeKakovost: 520,
+      skPlus: 575,
+      skMinus: 0,
+      skupajTock: 575,
+      nicTockZaNalogo: false,
+      pritozba: false,
+      sodnikIme: 'Miha',
+      sodnikPriimek: 'Novak',
+      sodnikEnota: 'OE Celje',
+      sodnikVloga: 'Glavni sodnik',
+      casovniZigIso: DateTime(2026, 6, 1).toIso8601String(),
     );
-    expect(t1.id.startsWith('lok_'), true);
-    expect(provider.tekmovalci.length, 1);
 
-    // Podvojena štartna številka je zavrnjena
-    await expectLater(
-      provider.dodajAliUrediTekmovalcaLokalno(
-        startnaSt: 12,
-        ime: 'Marko',
-        priimek: 'Drugi',
+    // Shrani v offline vrsto brez takojšnjega pošiljanja
+    final ok = await provider.shraniInPosljiZapisnik(zap, posljiTakoj: false);
+    expect(ok, false);
+    expect(provider.cakajociRezultati.length, 1);
+    final uuid = provider.cakajociRezultati.first['client_uuid']?.toString() ?? '';
+    expect(uuid.length, greaterThanOrEqualTo(32));
+
+    // Preveri še prenos prek mock strežnika
+    final prevOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    final mockServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final List<String> uuids = [];
+    mockServer.listen((HttpRequest req) async {
+      final raw = await utf8.decoder.bind(req).join();
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      uuids.add(decoded['client_uuid']?.toString() ?? '');
+      req.response.statusCode = HttpStatus.ok;
+      req.response.write('{"status":"ok","duplikat":false}');
+      await req.response.close();
+    });
+
+    try {
+      provider.ipNaslov = '127.0.0.1';
+      provider.port = '${mockServer.port}';
+      final poslani = await provider.posljiCakajoceRezultate(omogociJitter: false);
+      expect(poslani, 1);
+      expect(uuids, <String>[uuid]);
+      expect(provider.cakajociRezultati, isEmpty);
+    } finally {
+      await mockServer.close(force: true);
+      HttpOverrides.global = prevOverrides;
+    }
+  });
+
+  testWidgets('Stroga pravila podpisov: samodejna raba podpisa sodnika in prazen podpis tekmovalca',
+      (WidgetTester tester) async {
+    const vectorPodpis = '{"v":1,"w":340,"h":150,"s":[[[10,20],[60,55]]]}';
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'sodnik_profil_json': jsonEncode(
+        const SodnikProfil(
+          sodnikId: 'sod-sig',
+          ime: 'Luka',
+          priimek: 'Zupan',
+          enota: 'OE Postojna',
+          vloga: 'Glavni sodnik',
+          podpisSodnikaBase64: vectorPodpis,
+        ).toJson(),
       ),
-      throwsArgumentError,
+    });
+    final provider = PovezavaProvider(avtoSync: false, initAsync: false);
+    await tester.runAsync(() => provider.naloziNastavitve());
+
+    final osnutek = MeritveniZapisnik(
+      idZapisnika: 't1_balon',
+      tekmovalecId: 't1',
+      startnaSt: 1,
+      imeTekmovalca: 'Ana',
+      priimekTekmovalca: 'Horvat',
+      ekipa: 'OE Kranj',
+      disciplinaId: 'balon',
+      zapisnikOznaka: 'Zapisnik VI',
+      disciplinaNaziv: 'Podiranje na balon',
+      cas1: 25.0,
+      cas2: null,
+      uporabljenaSredina: false,
+      koncniCas: 25.0,
+      osebnaPrvaPomoc: true,
+      skupinaZageAliMaticOpis: 'Skupina I',
+      postavkeMeritev: const <MeritevPostavka>[],
+      varnostneKazni: const VarnostneKazniModel(),
+      suroveStanjeJson: const <String, dynamic>{},
+      tockeCas: 0,
+      tockeKakovost: 45,
+      skPlus: 45,
+      skMinus: 0,
+      skupajTock: 45,
+      nicTockZaNalogo: false,
+      pritozba: false,
+      sodnikIme: 'Luka',
+      sodnikPriimek: 'Zupan',
+      sodnikEnota: 'OE Postojna',
+      sodnikVloga: 'Glavni sodnik',
+      casovniZigIso: DateTime(2026, 6, 1).toIso8601String(),
     );
 
-    // Urejanje obstoječega lokalnega tekmovalca
-    final posodobljen = await provider.dodajAliUrediTekmovalcaLokalno(
-      obstojeciId: t1.id,
-      startnaSt: 15,
-      ime: 'Tomaž',
-      priimek: 'Kranjc',
-      ekipa: 'SK Haloze',
-      steviloMatic: 2,
-      skupinaZage: 2,
-      imaPrvoPomoc: false,
+    await tester.pumpWidget(
+      ChangeNotifierProvider<PovezavaProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          home: ZakljuciZapisnikZaslon(osnutekZapisnika: osnutek),
+        ),
+      ),
     );
-    expect(posodobljen.id, t1.id);
-    expect(posodobljen.startnaSt, 15);
-    expect(posodobljen.ekipa, 'SK Haloze');
-    expect(posodobljen.imaPrvoPomoc, false);
+    await tester.pumpAndSettle();
 
-    // Brisanje lokalnega tekmovalca
-    final izbrisan = await provider.izbrisiLokalnegaTekmovalca(t1.id);
-    expect(izbrisan, true);
-    expect(provider.tekmovalci, isEmpty);
+    expect(find.text('Shranjen podpis sodnika priložen'), findsOneWidget);
+    expect(find.text('Spremeni podpis sodnika'), findsOneWidget);
+
+    // Klik na gumb za spremembo odpre platno za nov podpis sodnika
+    await tester.tap(find.text('Spremeni podpis sodnika'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vnesite nov podpis sodnika za vse nadaljnje zapisnike:'), findsOneWidget);
   });
 }

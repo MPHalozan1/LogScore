@@ -24,8 +24,6 @@
 //     (transmits podpisSodnikaBase64, podpisTekmovalcaBase64, pritozba, razlogPritozbe, meritve)
 // ============================================================================
 
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -33,6 +31,7 @@ import 'package:signature/signature.dart';
 
 import '../backend/models.dart';
 import '../backend/povezava_backend.dart';
+import '../backend/signature_vector.dart';
 import 'editorial_theme.dart';
 import 'pdf_porocila_frontend.dart';
 
@@ -141,13 +140,14 @@ class ZakljuciZapisnikZaslon extends StatefulWidget {
       _ZakljuciZapisnikZaslonState();
 }
 
-// Owns SignatureControllers for competitor & fallback judge pads, scroll-lock flag
-// (_podpisuje), and submission spinner state (_shranjujem).
+// Owns SignatureControllers for competitor & fallback/edit judge pads,
+// scroll-lock flag (_podpisuje), judge-signature edit toggle, and spinner.
 class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
   late SignatureController _tekmovalecPodpisCtrl;
   late SignatureController _sodnikPodpisCtrl;
   bool _podpisuje = false;
   bool _shranjujem = false;
+  bool _urejaPodpisSodnika = false;
 
   @override
   void initState() {
@@ -173,24 +173,28 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
     super.dispose();
   }
 
-  // Exports a SignatureController canvas to a base64-encoded PNG string, or null if empty.
-  Future<String?> _izvoziPodpisBase64(SignatureController ctrl) async {
-    if (ctrl.isEmpty) return null;
-    final bytes = await ctrl.toPngBytes();
-    if (bytes == null || bytes.isEmpty) return null;
-    return base64Encode(bytes);
+  // Exports a SignatureController canvas to compact vector stroke JSON, or null if empty.
+  String? _izvoziVektorskiPodpis(SignatureController ctrl) {
+    return SignatureVectorCodec.encodeFromController(ctrl);
   }
 
-  // Validates signature requirements, saves judge profile signature if newly drawn,
-  // finalizes MeritveniZapisnik, and calls PovezavaProvider.shraniInPosljiZapisnik
-  // (writes local JSON + SharedPreferences and POSTs /api/rezultat or queues offline).
-  Future<void> _potrdiInPoslji({required bool pritozba, String razlog = ''}) async {
+  //****************************************************************************
+  // Enforces strict signature rules:                                         *
+  // - Competitor signature MUST be captured fresh on this screen (unless     *
+  //   pritozba == true).                                                     *
+  // - Judge signature is automatically reused once captured; re-signing is   *
+  //   only triggered if missing or if judge explicitly clicked "Spremeni".   *
+  //****************************************************************************
+  Future<void> _potrdiInPoslji({
+    required bool pritozba,
+    String razlog = '',
+    bool posljiTakoj = true,
+  }) async {
     final provider = context.read<PovezavaProvider>();
-    String? podpisTekmovalcaBase64;
+    String? podpisTekmovalca;
     if (!pritozba) {
-      podpisTekmovalcaBase64 =
-          await _izvoziPodpisBase64(_tekmovalecPodpisCtrl);
-      if (podpisTekmovalcaBase64 == null) {
+      podpisTekmovalca = _izvoziVektorskiPodpis(_tekmovalecPodpisCtrl);
+      if (podpisTekmovalca == null) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -202,15 +206,31 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
       }
     }
 
-    // Če sodnik še nima shranjenega podpisa v profilu, uporabi podpis s tega zaslona
-    String? podpisSodnikaBase64 = provider.sodnik.podpisSodnikaBase64;
-    if ((podpisSodnikaBase64 == null || podpisSodnikaBase64.isEmpty) &&
-        _sodnikPodpisCtrl.isNotEmpty) {
-      podpisSodnikaBase64 = await _izvoziPodpisBase64(_sodnikPodpisCtrl);
-      if (podpisSodnikaBase64 != null) {
-        await provider.shraniProfilSodnika(
-          provider.sodnik.copyWith(podpisSodnikaBase64: podpisSodnikaBase64),
+    // Reuse saved judge signature unless absent or explicitly being changed.
+    String? podpisSodnika = provider.sodnik.podpisSodnikaBase64;
+    final bool imaVeljavenPodpisSodnika =
+        SignatureVectorCodec.hasValidSignature(podpisSodnika);
+
+    if (_urejaPodpisSodnika || !imaVeljavenPodpisSodnika) {
+      final novPodpis = _izvoziVektorskiPodpis(_sodnikPodpisCtrl);
+      if (novPodpis == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Najprej se podpišite kot sodnik (podpis se shrani za nadaljnje zapisnike).',
+            ),
+            backgroundColor: Colors.orange,
+          ),
         );
+        return;
+      }
+      podpisSodnika = novPodpis;
+      await provider.shraniProfilSodnika(
+        provider.sodnik.copyWith(podpisSodnikaBase64: podpisSodnika),
+      );
+      if (mounted) {
+        setState(() => _urejaPodpisSodnika = false);
       }
     }
 
@@ -220,8 +240,8 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
     final koncniZapisnik = widget.osnutekZapisnika.copyWith(
       pritozba: pritozba,
       razlogPritozbe: razlog.trim(),
-      podpisSodnikaBase64: podpisSodnikaBase64,
-      podpisTekmovalcaBase64: podpisTekmovalcaBase64,
+      podpisSodnikaBase64: podpisSodnika,
+      podpisTekmovalcaBase64: podpisTekmovalca,
       sodnikIme: provider.sodnik.ime,
       sodnikPriimek: provider.sodnik.priimek,
       sodnikEnota: provider.sodnik.enota,
@@ -229,7 +249,10 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
       casovniZigIso: DateTime.now().toIso8601String(),
     );
 
-    final poslano = await provider.shraniInPosljiZapisnik(koncniZapisnik);
+    final poslano = await provider.shraniInPosljiZapisnik(
+      koncniZapisnik,
+      posljiTakoj: posljiTakoj,
+    );
     if (!mounted) return;
     setState(() => _shranjujem = false);
 
@@ -259,20 +282,20 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
               ? 'Zapisnik zabeležen s PRITOŽBO'
               : (poslano
                   ? 'Zapisnik podpisan in poslan!'
-                  : 'Shranjeno v čakalno vrsto'),
+                  : 'Shranjeno v offline vrsto'),
         ),
         content: Text(
           poslano
-              ? 'Rezultat (${koncniZapisnik.skupajTock} t) je uspešno sinhroniziran s SK-Evidenco.'
-              : 'Povezava trenutno ni aktivna. Zapisnik (${koncniZapisnik.skupajTock} t) je varno shranjen na telefonu in se bo samodejno poslal ob povezavi.',
+              ? 'Rezultat (${koncniZapisnik.skupajTock} t) je uspešno sinhroniziran prek Wi-Fi Burst.'
+              : 'Zapisnik (${koncniZapisnik.skupajTock} t) je varno shranjen na telefonu in čaka na pošiljanje (Wi-Fi Burst).',
         ),
         actions: [
           TextButton.icon(
             icon: const Icon(Icons.picture_as_pdf),
             label: const Text('Odpri PDF zapisnik'),
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              Navigator.pushReplacement(
+              await Navigator.push<void>(
                 context,
                 MaterialPageRoute(
                   builder: (_) => PdfPorocilaZaslon(
@@ -281,6 +304,9 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
                   ),
                 ),
               );
+              if (mounted) {
+                Navigator.pop(context, true);
+              }
             },
           ),
           FilledButton(
@@ -362,8 +388,7 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
     final provider = context.watch<PovezavaProvider>();
     final theme = Theme.of(context);
     final bool sodnikImaPodpis =
-        provider.sodnik.podpisSodnikaBase64 != null &&
-            provider.sodnik.podpisSodnikaBase64!.isNotEmpty;
+        SignatureVectorCodec.hasValidSignature(provider.sodnik.podpisSodnikaBase64);
 
     return Scaffold(
       appBar: AppBar(
@@ -686,12 +711,12 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
               ),
               const SizedBox(height: 14),
 
-              // Status podpisa sodnika (če ga še ni v profilu, omogoči takojšen podpis)
-              if (sodnikImaPodpis)
+              // Status podpisa sodnika (samodejna ponovna uporaba ali možnost spremembe)
+              if (sodnikImaPodpis && !_urejaPodpisSodnika)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
-                    vertical: 8,
+                    vertical: 9,
                   ),
                   decoration: BoxDecoration(
                     color: Colors.green.withValues(alpha: 0.12),
@@ -700,14 +725,48 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.verified_user,
-                          color: Colors.green, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Podpis sodnika (${provider.sodnik.polnoIme}, ${provider.sodnik.enota}) bo samodejno priložen.',
-                          style: const TextStyle(fontSize: 12),
+                      Container(
+                        width: 78,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: Colors.green.withValues(alpha: 0.35)),
                         ),
+                        child: SignaturePreviewWidget(
+                          rawSignature: provider.sodnik.podpisSodnikaBase64!,
+                          penColor: const Color(0xFF141B17),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'Shranjen podpis sodnika priložen',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.green,
+                              ),
+                            ),
+                            Text(
+                              '${provider.sodnik.polnoIme} (${provider.sodnik.enota})',
+                              style: const TextStyle(fontSize: 11.5),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: () {
+                          _sodnikPodpisCtrl.clear();
+                          setState(() => _urejaPodpisSodnika = true);
+                        },
+                        child: const Text('Spremeni podpis sodnika'),
                       ),
                     ],
                   ),
@@ -723,12 +782,28 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text(
-                        'Sodnik še nima shranjenega podpisa v profilu. Podpišite se enkrat spodaj (shrani se za naprej):',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              sodnikImaPodpis
+                                  ? 'Vnesite nov podpis sodnika za vse nadaljnje zapisnike:'
+                                  : 'Sodnik še nima shranjenega podpisa. Podpišite se enkrat spodaj (shrani se samodejno):',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          if (sodnikImaPodpis)
+                            TextButton(
+                              onPressed: () {
+                                _sodnikPodpisCtrl.clear();
+                                setState(() => _urejaPodpisSodnika = false);
+                              },
+                              child: const Text('Prekliči'),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 8),
                       PodpisnoPlatnoWidget(
@@ -744,7 +819,7 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
               ],
               const SizedBox(height: 14),
 
-              // Podpisno platno tekmovalca
+              // Podpisno platno tekmovalca (vedno prazno za novega tekmovalca)
               PodpisnoPlatnoWidget(
                 controller: _tekmovalecPodpisCtrl,
                 naslov: 'PODPIS TEKMOVALCA (#${z.startnaSt} ${z.polnoImeTekmovalca})',
@@ -760,7 +835,7 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
                 child: FilledButton.icon(
                   onPressed: _shranjujem
                       ? null
-                      : () => _potrdiInPoslji(pritozba: false),
+                      : () => _potrdiInPoslji(pritozba: false, posljiTakoj: true),
                   icon: _shranjujem
                       ? const SizedBox(
                           width: 20,
@@ -770,10 +845,24 @@ class _ZakljuciZapisnikZaslonState extends State<ZakljuciZapisnikZaslon> {
                             color: Colors.white,
                           ),
                         )
-                      : const Icon(Icons.check_circle_outline),
+                      : const Icon(Icons.bolt_rounded),
                   label: const Text(
                     'PODPIŠI IN POŠLJI',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 46,
+                child: OutlinedButton.icon(
+                  onPressed: _shranjujem
+                      ? null
+                      : () => _potrdiInPoslji(pritozba: false, posljiTakoj: false),
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text(
+                    'SHRANI OFFLINE (V ČAKALNO VRSTO)',
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
               ),

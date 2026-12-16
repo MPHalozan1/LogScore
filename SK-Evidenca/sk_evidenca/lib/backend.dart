@@ -29,10 +29,12 @@
 // Izvozna datoteka celotne zaledne logike (strežnik, provider, Excel, PDF) *
 //**************
 
+export 'backend/database_helper.dart';
 export 'backend/excel_exporter.dart';
 export 'backend/hotspot_manager.dart';
 export 'backend/local_server.dart';
 export 'backend/models.dart';
 export 'backend/pdf_exporter.dart';
 export 'backend/pravilnik_presets.dart';
+export 'backend/signature_vector_codec.dart';
 export 'backend/tekmovanje_provider.dart';

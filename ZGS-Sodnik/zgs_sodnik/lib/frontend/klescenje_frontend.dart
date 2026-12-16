@@ -20,6 +20,8 @@
 //   - Built MeritveniZapisnik -> ZakljuciZapisnikZaslon -> POST /api/rezultat (key 'klescenje', 'casKlescenje')
 // ============================================================================
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -62,7 +64,9 @@ class _KlescenjeZaslonState extends State<KlescenjeZaslon> {
   int _nedovoljenoPremikanjeNogStevec = 0;
   VarnostneKazniModel _varnost = const VarnostneKazniModel();
   bool _imaObstojecZapisnik = false;
-  bool _imaSpremembe = false;
+  late String _zacetniVhodJson;
+  bool get _imaSpremembe =>
+      jsonEncode(_sestaviVhod().toJson()) != _zacetniVhodJson;
 
   @override
   void initState() {
@@ -94,6 +98,7 @@ class _KlescenjeZaslonState extends State<KlescenjeZaslon> {
         osebnaPrvaPomoc: widget.tekmovalec.imaPrvoPomoc,
       );
     }
+    _zacetniVhodJson = jsonEncode(_sestaviVhod().toJson());
   }
 
   // Serializes current UI state into KlescenjeVhod for live calculation and persistence.
@@ -183,11 +188,7 @@ class _KlescenjeZaslonState extends State<KlescenjeZaslon> {
             style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
           ),
         ),
-        body: Listener(
-          onPointerDown: (_) {
-            if (!_imaSpremembe) _imaSpremembe = true;
-          },
-          child: Column(
+        body: Column(
             children: [
           RezultatHudVrstica(
             tockeCas: rez.tockeCas,
@@ -350,7 +351,6 @@ class _KlescenjeZaslonState extends State<KlescenjeZaslon> {
           ),
         ],
       ),
-        ),
       ),
     );
   }

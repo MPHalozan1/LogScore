@@ -20,8 +20,11 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../backend/povezava_backend.dart';
 import 'editorial_theme.dart';
 
-// Camera screen returning a parsed ({String ip, String port, String pin, String ssid, String wifiPass})
-// record via Navigator.pop to PovezavaZaslon when a valid SK-Evidenca QR code is scanned.
+//******************************************************************************
+// Full-screen camera QR scanner that decodes unified SK-Evidenca onboarding  *
+// payloads (IP, port, PIN, Wi-Fi Hotspot, judge profile and signature) and    *
+// returns a ParsedUnifiedQr record via Navigator.pop to PovezavaZaslon.       *
+//******************************************************************************
 class QrScannerScreen extends StatefulWidget {
   const QrScannerScreen({super.key});
 
@@ -85,9 +88,13 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             tooltip: _svetilka ? 'Izklopi svetilko' : 'Vklopi svetilko',
             icon: Icon(_svetilka ? Icons.flash_on_rounded : Icons.flash_off_rounded),
             onPressed: () async {
-              await _controller.toggleTorch();
-              if (mounted) {
-                setState(() => _svetilka = !_svetilka);
+              try {
+                await _controller.toggleTorch();
+                if (mounted) {
+                  setState(() => _svetilka = !_svetilka);
+                }
+              } catch (_) {
+                // Ignore torch errors on devices without flash hardware.
               }
             },
           ),

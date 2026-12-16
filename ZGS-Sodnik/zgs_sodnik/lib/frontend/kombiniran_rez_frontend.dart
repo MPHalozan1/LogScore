@@ -22,6 +22,7 @@
 //     (keys 'kombRez', 'casKombRez', and optional 'izgubaObracanjaLetve' + 'obrLetve': 0)
 // ============================================================================
 
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -63,7 +64,9 @@ class _KombiniranRezZaslonState extends State<KombiniranRezZaslon> {
   bool _izpadlaVerigaAliMatica = false;
   VarnostneKazniModel _varnost = const VarnostneKazniModel();
   bool _imaObstojecZapisnik = false;
-  bool _imaSpremembe = false;
+  late String _zacetniVhodJson;
+  bool get _imaSpremembe =>
+      jsonEncode(_sestaviVhod().toJson()) != _zacetniVhodJson;
   final GlobalKey<_HlodKombiniranKarticaState> _hlod1Key =
       GlobalKey<_HlodKombiniranKarticaState>();
   final GlobalKey<_HlodKombiniranKarticaState> _hlod2Key =
@@ -97,6 +100,7 @@ class _KombiniranRezZaslonState extends State<KombiniranRezZaslon> {
         osebnaPrvaPomoc: widget.tekmovalec.imaPrvoPomoc,
       );
     }
+    _zacetniVhodJson = jsonEncode(_sestaviVhod().toJson());
   }
 
   // Serializes current UI fields into KombiniranRezVhod for live scoring and persistence.
@@ -200,11 +204,7 @@ class _KombiniranRezZaslonState extends State<KombiniranRezZaslon> {
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
         ),
-        body: Listener(
-          onPointerDown: (_) {
-            if (!_imaSpremembe) _imaSpremembe = true;
-          },
-          child: Column(
+        body: Column(
             children: [
           RezultatHudVrstica(
             tockeCas: rez.tockeCas,
@@ -376,7 +376,6 @@ class _KombiniranRezZaslonState extends State<KombiniranRezZaslon> {
           ),
         ],
       ),
-        ),
       ),
     );
   }
@@ -422,9 +421,13 @@ class _HlodKombiniranKarticaState extends State<_HlodKombiniranKartica> {
 
   bool get soKotiVeljavni {
     if (!widget.podatki.vnosPoKotih) {
-      return _odstCtrl.text.trim().isNotEmpty;
+      final v = double.tryParse(_odstCtrl.text.trim().replaceAll(',', '.'));
+      return v != null && v >= 0.0;
     }
-    return _kotCtrls.every((c) => c.text.trim().isNotEmpty);
+    return _kotCtrls.every((c) {
+      final v = double.tryParse(c.text.trim().replaceAll(',', '.'));
+      return v != null && v >= 0.0 && v <= 180.0;
+    });
   }
 
   @override

@@ -1,8 +1,10 @@
 //**************************************************************************
 // Page 2 (Sistem skupaj) showcasing SK-Evidenca and ZGS-Sodnik side by   *
-// side with synchronized interactive scenario switchers and step-by-step  *
-// explanation of the offline QR -> judging -> Wi-Fi Burst -> Live TV flow.*
+// side with an interactive Wi-Fi Burst Simulator, synchronized mockups,   *
+// and a connected 4-step workflow overview.                               *
 //**************************************************************************
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -12,8 +14,8 @@ import '../widgets/common_widgets.dart';
 import 'page_routes.dart';
 
 //**************************************************************************
-// EcosystemPage presents both applications together, showing side-by-side *
-// screenshots and synchronized workflow states.                           *
+// EcosystemPage presents both applications together, allowing users to    *
+// simulate live Wi-Fi Burst telemetry synchronization between them.       *
 //**************************************************************************
 class EcosystemPage extends StatefulWidget {
   final ValueChanged<LogScorePage> onNavigate;
@@ -25,133 +27,194 @@ class EcosystemPage extends StatefulWidget {
 }
 
 class _EcosystemPageState extends State<EcosystemPage> {
-  // 0 = QR prijava, 1 = Terensko sojenje & Burst, 2 = Rezultati v živo
+  // 0 = QR prijava, 1 = Terensko sojenje & Burst, 2 = Podpis & Live TV
   int _scenarioIndex = 0;
+
+  BurstSimPhase _burstPhase = BurstSimPhase.idle;
+  int _syncedBurstCount = 0;
+  int _queuedCount = 2;
+  String? _latestBurstHeadline;
+  Timer? _simTimer;
+
+  @override
+  void dispose() {
+    _simTimer?.cancel();
+    super.dispose();
+  }
+
+  // Runs a clean 4-stage interactive Wi-Fi Burst simulation across both mockups.
+  void _runBurstSimulation() {
+    _simTimer?.cancel();
+    setState(() {
+      _scenarioIndex = 1;
+      _burstPhase = BurstSimPhase.connecting;
+    });
+
+    _simTimer = Timer(const Duration(milliseconds: 520), () {
+      if (!mounted) return;
+      setState(() => _burstPhase = BurstSimPhase.sending);
+
+      _simTimer = Timer(const Duration(milliseconds: 620), () {
+        if (!mounted) return;
+        final nextCount = _syncedBurstCount + 1;
+        setState(() {
+          _burstPhase = BurstSimPhase.confirmed;
+          _syncedBurstCount = nextCount;
+          _queuedCount = 0;
+          _latestBurstHeadline =
+              'Burst #$nextCount (200 OK): #7 Luka Kovač • Komb. rez 184 t • SQLite WAL';
+        });
+
+        _simTimer = Timer(const Duration(milliseconds: 1100), () {
+          if (!mounted) return;
+          setState(() => _burstPhase = BurstSimPhase.disconnected);
+        });
+      });
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final pal = LogScorePalette.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= 980;
+    final isBusy = _burstPhase == BurstSimPhase.connecting ||
+        _burstPhase == BurstSimPhase.sending;
 
     final (skView, zgsView, scenarioCaption) = switch (_scenarioIndex) {
       0 => (
           SkEvidencaView.server,
           ZgsSodnikView.home,
-          '1. SK-Evidenca zažene lokalni Hotspot in prikaže enotno QR kodo. Sodnik jo enkrat skenira — telefon prejme IP, PIN, Wi-Fi podatke, seznam tekmovalcev in profil sodnika.'
+          '1. SK-Evidenca zažene lokalni Hotspot in prikaže enotno QR kodo. Sodnik jo enkrat skenira — telefon prejme URL strežnika, PIN, Wi-Fi geslo, seznam tekmovalcev in profil sodnika.'
         ),
       1 => (
           SkEvidencaView.dashboard,
           ZgsSodnikView.scoring,
-          '2. Med tekmovanjem sodnik meri čase in kakovost povsem offline. Ob potrditvi se zapisnik z unikatnim client_uuid prek Wi-Fi Burst takoj prenese v bazo SK-Evidenca.'
+          '2. Med ocenjevanjem je telefon povsem offline. Ob oddaji Wi-Fi Burst vzpostavi povezavo le za hip, prenese zapisnik z unikatnim client_uuid (200 OK) in takoj sprosti mesto na Hotspotu.'
         ),
       _ => (
           SkEvidencaView.liveTv,
           ZgsSodnikView.signature,
-          '3. Po digitalnem podpisu tekmovalca in sodnika se rezultati v istem trenutku prikažejo na Live TV projektorju ter v uradnih Excel (.xlsx) in PDF izvozih.'
+          '3. Po svežem podpisu tekmovalca in samodejno priloženem podpisu sodnika se rezultat takoj prikaže na Live TV projektorju ter v Excel/PDF izvozih.'
         ),
     };
-
-    final scenarios = [
-      ('1. Enotna QR prijava', Icons.qr_code_scanner_rounded),
-      ('2. Ocenjevanje & Wi-Fi Burst', Icons.wifi_tethering_rounded),
-      ('3. Podpis & Live TV', Icons.live_tv_rounded),
-    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Glava strani
-        Padding(
-          padding: EdgeInsets.only(top: isWide ? 48 : 28, bottom: 28),
-          child: ContentContainer(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SectionBadge(
-                  label: 'KAKO DELUJETA SKUPAJ',
-                  icon: Icons.hub_outlined,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'SK-Evidenca in ZGS-Sodnik z roko v roki',
-                  style: TextStyle(
-                    fontSize: isWide ? 36 : 26,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.6,
-                    color: pal.textPrimary,
+        // Topographic showcase header + Scenario switcher + Burst Simulator CTA
+        TopographicBackdrop(
+          child: Padding(
+            padding: EdgeInsets.only(top: isWide ? 46 : 26, bottom: 26),
+            child: ContentContainer(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SectionBadge(
+                    label: 'KAKO DELUJETA SKUPAJ',
+                    icon: Icons.hub_outlined,
                   ),
-                ),
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 800),
-                  child: Text(
-                    'Oglejte si vzporeden prikaz namiznega strežnika SK-Evidenca in mobilne aplikacije ZGS-Sodnik. Izberite korak spodaj in spremljajte, kako se podatki usklajujejo na tekmovanju brez interneta.',
-                    style: TextStyle(fontSize: 15.5, height: 1.55, color: pal.textSecondary),
+                  const SizedBox(height: 12),
+                  Text(
+                    'SK-Evidenca in ZGS-Sodnik z roko v roki',
+                    style: TextStyle(
+                      fontSize: isWide ? 38 : 26,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.7,
+                      color: pal.textPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: Text(
+                      'Preklapljajte med fazami tekmovanja ali kliknite Pošlji zdaj (Wi-Fi Burst) ter v živo opazujte prenos zapisnika z mobilnega telefona v SQLite WAL bazo namiznega strežnika.',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        height: 1.6,
+                        color: pal.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
 
-                // Sinhronizirani preklopnik scenarijev
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: scenarios.asMap().entries.map((entry) {
-                    final idx = entry.key;
-                    final active = _scenarioIndex == idx;
-                    return ChoiceChip(
-                      avatar: Icon(
-                        entry.value.$2,
-                        size: 17,
-                        color: active ? Colors.white : pal.primary,
-                      ),
-                      label: Text(
-                        entry.value.$1,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: active ? Colors.white : pal.textPrimary,
-                        ),
-                      ),
-                      selected: active,
-                      selectedColor: pal.primary,
-                      backgroundColor: pal.surface,
-                      side: BorderSide(color: active ? pal.primary : pal.border),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      onSelected: (_) => setState(() => _scenarioIndex = idx),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: pal.primarySoft,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: pal.primary.withValues(alpha: 0.25)),
-                  ),
-                  child: Row(
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Icon(Icons.info_outline_rounded, size: 18, color: pal.primary),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          scenarioCaption,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: pal.textPrimary,
+                      EditorialSegmentedControl<int>(
+                        selectedValue: _scenarioIndex,
+                        onChanged: (idx) => setState(() => _scenarioIndex = idx),
+                        items: const [
+                          (
+                            value: 0,
+                            label: '1. Enotna QR prijava',
+                            icon: Icons.qr_code_scanner_rounded,
                           ),
+                          (
+                            value: 1,
+                            label: '2. Ocenjevanje & Burst',
+                            icon: Icons.wifi_tethering_rounded,
+                          ),
+                          (
+                            value: 2,
+                            label: '3. Podpis & Live TV',
+                            icon: Icons.live_tv_rounded,
+                          ),
+                        ],
+                      ),
+                      FilledButton.icon(
+                        onPressed: isBusy ? null : _runBurstSimulation,
+                        icon: Icon(
+                          isBusy ? Icons.sync_rounded : Icons.bolt_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          isBusy
+                              ? 'Wi-Fi Burst poteka …'
+                              : 'Simuliraj Wi-Fi Burst',
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: pal.primarySoft,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: pal.primary.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.info_outline_rounded, size: 18, color: pal.primary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            scenarioCaption,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: pal.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
 
-        // Vzporedni prikaz ("Side-by-side screenshots")
+        // Side-by-side interactive desktop + bridge + mobile showcase
         ContentContainer(
           child: isWide
               ? Row(
@@ -168,13 +231,32 @@ class _EcosystemPageState extends State<EcosystemPage> {
                             pal: pal,
                           ),
                           const SizedBox(height: 10),
-                          SkEvidencaDesktopMockup(view: skView),
+                          SkEvidencaDesktopMockup(
+                            view: skView,
+                            syncedBurstCount: _syncedBurstCount,
+                            latestBurstHeadline: _latestBurstHeadline,
+                            onViewChanged: (v) {
+                              setState(() {
+                                _scenarioIndex = switch (v) {
+                                  SkEvidencaView.server => 0,
+                                  SkEvidencaView.dashboard ||
+                                  SkEvidencaView.prvaPomoc =>
+                                    1,
+                                  SkEvidencaView.liveTv => 2,
+                                };
+                              });
+                            },
+                          ),
                         ],
                       ),
                     ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 14),
-                      child: SyncBridgeConnector(horizontal: true),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: SyncBridgeConnector(
+                        horizontal: true,
+                        phase: _burstPhase,
+                        qrMode: _scenarioIndex == 0 && _burstPhase == BurstSimPhase.idle,
+                      ),
                     ),
                     Expanded(
                       flex: 4,
@@ -187,7 +269,21 @@ class _EcosystemPageState extends State<EcosystemPage> {
                             pal: pal,
                           ),
                           const SizedBox(height: 10),
-                          ZgsSodnikMobileMockup(view: zgsView),
+                          ZgsSodnikMobileMockup(
+                            view: zgsView,
+                            queuedCount: _queuedCount,
+                            burstBusy: isBusy,
+                            onTriggerBurst: _runBurstSimulation,
+                            onViewChanged: (v) {
+                              setState(() {
+                                _scenarioIndex = switch (v) {
+                                  ZgsSodnikView.home => 0,
+                                  ZgsSodnikView.scoring => 1,
+                                  ZgsSodnikView.signature => 2,
+                                };
+                              });
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -202,10 +298,20 @@ class _EcosystemPageState extends State<EcosystemPage> {
                       pal: pal,
                     ),
                     const SizedBox(height: 10),
-                    SkEvidencaDesktopMockup(view: skView),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Center(child: SyncBridgeConnector(horizontal: false)),
+                    SkEvidencaDesktopMockup(
+                      view: skView,
+                      syncedBurstCount: _syncedBurstCount,
+                      latestBurstHeadline: _latestBurstHeadline,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: SyncBridgeConnector(
+                          horizontal: false,
+                          phase: _burstPhase,
+                          qrMode: _scenarioIndex == 0 && _burstPhase == BurstSimPhase.idle,
+                        ),
+                      ),
                     ),
                     _MockupLabel(
                       title: 'ZGS-Sodnik (Android)',
@@ -213,16 +319,21 @@ class _EcosystemPageState extends State<EcosystemPage> {
                       pal: pal,
                     ),
                     const SizedBox(height: 10),
-                    ZgsSodnikMobileMockup(view: zgsView),
+                    ZgsSodnikMobileMockup(
+                      view: zgsView,
+                      queuedCount: _queuedCount,
+                      burstBusy: isBusy,
+                      onTriggerBurst: _runBurstSimulation,
+                    ),
                   ],
                 ),
         ),
 
-        const SizedBox(height: 52),
+        const SizedBox(height: 54),
 
-        // 4-koračni potek dela na terenu
+        // 4-step workflow timeline
         Container(
-          padding: const EdgeInsets.symmetric(vertical: 50),
+          padding: const EdgeInsets.symmetric(vertical: 52),
           decoration: BoxDecoration(
             color: pal.surfaceSubtle,
             border: Border.symmetric(horizontal: BorderSide(color: pal.border)),
@@ -240,11 +351,12 @@ class _EcosystemPageState extends State<EcosystemPage> {
                   'Od prijave tekmovalcev do uradnih rezultatov',
                   style: TextStyle(
                     fontSize: isWide ? 28 : 22,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
                     color: pal.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 22),
+                const SizedBox(height: 24),
                 LayoutBuilder(
                   builder: (ctx, c) {
                     final cols = c.maxWidth >= 900 ? 4 : (c.maxWidth >= 560 ? 2 : 1);
@@ -252,25 +364,78 @@ class _EcosystemPageState extends State<EcosystemPage> {
                     final steps = [
                       (
                         '01',
-                        'Priprava v SK-Evidenci',
-                        'Tajništvo vnese tekmovalce, opravi 20-točkovni pregled žag in na spletni formi /prva-pomoc potrdi prvo pomoč.'
+                        'Priprava & Prva pomoč',
+                        'Tajništvo vnese tekmovalce in na lokalni spletni formi /prva-pomoc z digitalnim podpisom potrdi prvo pomoč.',
                       ),
                       (
                         '02',
                         'Enotna QR prijava',
-                        'Sodnik v aplikaciji ZGS-Sodnik enkrat skenira QR kodo ter takoj naloži tekmovalce, pravila in svoj podpis.'
+                        'Sodnik v ZGS-Sodnik enkrat skenira QR kodo ter takoj shrani Wi-Fi, PIN, ime, enoto (OE) in svoj podpis.',
                       ),
                       (
                         '03',
                         'Wi-Fi Burst prenos',
-                        'Telefon sodi povsem offline. Ob pošiljanju se za hip poveže, varno odda zapisnik (client_uuid) in se takoj odklopi.'
+                        'Med sojenjem je telefon offline. Ob pošiljanju se poveže za hip, varno odda client_uuid (200 OK) in se odklopi.',
                       ),
                       (
                         '04',
                         'Live TV & Izvozi',
-                        'Občinstvo spremlja lestvico na Live TV projektorju, tajništvo pa z enim klikom izvozi uradni Excel (.xlsx) in PDF.'
+                        'Občinstvo spremlja lestvico na Live TV projektorju, tajništvo pa izvozi uradni Excel (.xlsx) in PDF.',
                       ),
                     ];
+
+                    if (cols == 4) {
+                      return IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: steps.asMap().entries.map((e) {
+                            final s = e.value;
+                            return Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(right: e.key < 3 ? 16 : 0),
+                                child: InteractiveSurfaceCard(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        s.$1,
+                                        style: LogScoreWebTheme.tabular(
+                                          TextStyle(
+                                            fontSize: 24,
+                                            fontWeight: FontWeight.w900,
+                                            color: pal.primary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        s.$2,
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: pal.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        s.$3,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          height: 1.5,
+                                          color: pal.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      );
+                    }
+
                     return Wrap(
                       spacing: 16,
                       runSpacing: 16,
@@ -357,20 +522,25 @@ class _MockupLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 15.5,
-            fontWeight: FontWeight.w800,
-            color: pal.textPrimary,
-          ),
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: pal.primary, shape: BoxShape.circle),
         ),
-        Text(
-          subtitle,
-          style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            '$title  •  $subtitle',
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: pal.textPrimary,
+            ),
+          ),
         ),
       ],
     );

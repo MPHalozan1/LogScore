@@ -21,8 +21,6 @@
 //     GET /api/tekmovalci on SK-Evidenca; QrScannerScreen decodes server.judgeQrPayload
 // ============================================================================
 
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -30,7 +28,7 @@ import 'package:signature/signature.dart';
 
 import '../backend/models.dart';
 import '../backend/povezava_backend.dart';
-import '../backend/wifi_auto_connector.dart';
+import '../backend/signature_vector.dart';
 import 'domov_frontend.dart';
 import 'editorial_theme.dart';
 import 'podpis_dialog_frontend.dart';
@@ -121,15 +119,35 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
     super.dispose();
   }
 
-  // Exports newly drawn judge signature PNG as base64 if edited, otherwise preserves existing.
+  // Exports newly drawn judge signature as compact vector JSON if edited,
+  // otherwise preserves the existing signature payload.
   Future<String?> _izvoziAliOhraniPodpis() async {
     if (_urejaPodpis && _podpisCtrl.isNotEmpty) {
-      final bytes = await _podpisCtrl.toPngBytes();
-      if (bytes != null && bytes.isNotEmpty) {
-        return base64Encode(bytes);
+      final encoded = SignatureVectorCodec.encodeFromController(_podpisCtrl);
+      if (encoded != null && encoded.isNotEmpty) {
+        return encoded;
       }
     }
     return _podpisSodnikaBase64;
+  }
+
+  // Validates manual IP/hostname and TCP port range (1..65535).
+  bool _preveriOmrezneVnose() {
+    final ip = _ipCtrl.text.trim();
+    final port = int.tryParse(_portCtrl.text.trim());
+    if (ip.isEmpty) {
+      setState(() {
+        _validacijskaNapaka = 'Vnesite veljaven IP naslov ali ime strežnika.';
+      });
+      return false;
+    }
+    if (port == null || port < 1 || port > 65535) {
+      setState(() {
+        _validacijskaNapaka = 'Vrata strežnika morajo biti število med 1 in 65535.';
+      });
+      return false;
+    }
+    return true;
   }
 
   // Builds KonfiguracijaPravil from the local rules fields (competition type, Balon time limit
@@ -199,12 +217,13 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
     );
   }
 
-  // Launches QrScannerScreen, populates IP, port, PIN, Wi-Fi SSID & password,
-  // auto-joins the PC's Wi-Fi Hotspot without internet, and logs in automatically
-  // if the judge profile is already valid.
+  //****************************************************************************
+  // Launches QrScannerScreen, populates server settings, Wi-Fi Burst         *
+  // Hotspot credentials, and optional pre-configured judge profile/signature, *
+  // then immediately runs a Wi-Fi Burst sync when the judge profile is valid. *
+  //****************************************************************************
   Future<void> _skenirajQr() async {
-    final res = await Navigator.push<
-        ({String ip, String port, String pin, String ssid, String wifiPass})>(
+    final res = await Navigator.push<ParsedUnifiedQr>(
       context,
       MaterialPageRoute(builder: (_) => const QrScannerScreen()),
     );
@@ -216,6 +235,18 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
       if (res.pin.isNotEmpty) _pinCtrl.text = res.pin;
       if (res.ssid.isNotEmpty) _ssidCtrl.text = res.ssid;
       if (res.wifiPass.isNotEmpty) _wifiPassCtrl.text = res.wifiPass;
+      if (res.ime.isNotEmpty) _imeCtrl.text = res.ime;
+      if (res.priimek.isNotEmpty) _priimekCtrl.text = res.priimek;
+      if (res.oe.isNotEmpty) _enotaCtrl.text = res.oe;
+      if (res.vloga.isNotEmpty) _vloga = res.vloga;
+      if (res.discipline.isNotEmpty) {
+        _dodeljeneDiscipline = List<String>.from(res.discipline);
+      }
+      if (res.podpis.isNotEmpty) {
+        _podpisSodnikaBase64 = res.podpis;
+        _urejaPodpis = false;
+      }
+      _validacijskaNapaka = null;
     });
 
     final provider = context.read<PovezavaProvider>();
@@ -223,19 +254,9 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
     if (!mounted) return;
 
     if (profil != null && profil.jeVeljaven) {
-      await provider.shraniNastavitve(
-        novIp: _ipCtrl.text,
-        novPort: _portCtrl.text,
-        novPin: _pinCtrl.text,
-        novWifiSsid: _ssidCtrl.text,
-        novWifiPass: _wifiPassCtrl.text,
-        novProfil: profil,
-        novaKonfiguracija: _sestaviKonfiguracijo(provider),
-      );
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('QR prebrana! Povezujem telefon na Wi-Fi Hotspot in strežnik...'),
+          content: Text('Enotna QR prebrana! Povezujem se prek Wi-Fi Burst...'),
           duration: Duration(seconds: 2),
         ),
       );
@@ -245,6 +266,12 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
         pin: _pinCtrl.text,
         ssid: _ssidCtrl.text,
         wifiPass: _wifiPassCtrl.text,
+        ime: profil.ime,
+        priimek: profil.priimek,
+        oe: profil.enota,
+        vloga: profil.vloga,
+        discipline: profil.dodeljeneDiscipline,
+        podpis: profil.podpisSodnikaBase64 ?? '',
       );
       if (!mounted) return;
       if (ok) {
@@ -259,31 +286,28 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
         }
         return;
       }
-    } else {
-      await provider.shraniNastavitve(
-        novIp: _ipCtrl.text,
-        novPort: _portCtrl.text,
-        novPin: _pinCtrl.text,
-        novWifiSsid: _ssidCtrl.text,
-        novWifiPass: _wifiPassCtrl.text,
-        novaKonfiguracija: _sestaviKonfiguracijo(provider),
-      );
-      if (res.ssid.isNotEmpty) {
-        await WifiAutoConnector.connectToHotspot(
-          ssid: res.ssid,
-          password: res.wifiPass,
-        );
-      }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'QR podatki shranjeni (${res.ip}:${res.port}). Izpolnite še Ime, Priimek in Organizacijo ter pritisnite Poveži.',
-          ),
-          backgroundColor: EditorialMobilePalette.of(context).success,
-        ),
-      );
     }
+
+    await provider.shraniNastavitve(
+      novIp: _ipCtrl.text,
+      novPort: _portCtrl.text,
+      novPin: _pinCtrl.text,
+      novWifiSsid: _ssidCtrl.text,
+      novWifiPass: _wifiPassCtrl.text,
+      novProfil: profil,
+      novaKonfiguracija: _sestaviKonfiguracijo(provider),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          profil != null && profil.jeVeljaven
+              ? 'QR podatki shranjeni (${res.ip}:${res.port}). Preverite omrežje in pritisnite Poveži.'
+              : 'QR podatki shranjeni (${res.ip}:${res.port}). Izpolnite še Ime, Priimek in Organizacijo ter pritisnite Poveži.',
+        ),
+        backgroundColor: EditorialMobilePalette.of(context).success,
+      ),
+    );
   }
 
   // Offline bypass: saves judge profile, network fields, and local rules via
@@ -324,34 +348,41 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
     }
   }
 
-  // Strict online registration: validates Step 1 profile, persists settings via
-  // provider.shraniNastavitve, calls provider.poveziInOsvezi() (POST /api/sodnik/prijava +
-  // syncs rules/competitors + flushes queue), and navigates to DomovZaslon on success.
+  // Strict online registration: validates Step 1 profile and network inputs,
+  // persists settings once, runs Wi-Fi Burst connection + sync, and enters DomovZaslon.
   Future<void> _poveziInPrijavi() async {
     FocusScope.of(context).unfocus();
     final provider = context.read<PovezavaProvider>();
     final profil = await _sestaviInPreveriProfil(strogo: true);
-    if (profil == null) return;
+    if (profil == null || !_preveriOmrezneVnose()) return;
 
-    await provider.shraniNastavitve(
-      novIp: _ipCtrl.text,
-      novPort: _portCtrl.text,
-      novPin: _pinCtrl.text,
-      novWifiSsid: _ssidCtrl.text,
-      novWifiPass: _wifiPassCtrl.text,
-      novProfil: profil,
-      novaKonfiguracija: _sestaviKonfiguracijo(provider),
-    );
-
-    final uspeh = _ssidCtrl.text.trim().isNotEmpty
-        ? await provider.samodejnoPoveziIzQr(
-            ip: _ipCtrl.text,
-            port: _portCtrl.text,
-            pin: _pinCtrl.text,
-            ssid: _ssidCtrl.text,
-            wifiPass: _wifiPassCtrl.text,
-          )
-        : await provider.poveziInOsvezi();
+    final bool uspeh;
+    if (_ssidCtrl.text.trim().isNotEmpty) {
+      uspeh = await provider.samodejnoPoveziIzQr(
+        ip: _ipCtrl.text,
+        port: _portCtrl.text,
+        pin: _pinCtrl.text,
+        ssid: _ssidCtrl.text,
+        wifiPass: _wifiPassCtrl.text,
+        ime: profil.ime,
+        priimek: profil.priimek,
+        oe: profil.enota,
+        vloga: profil.vloga,
+        discipline: profil.dodeljeneDiscipline,
+        podpis: profil.podpisSodnikaBase64 ?? '',
+      );
+    } else {
+      await provider.shraniNastavitve(
+        novIp: _ipCtrl.text,
+        novPort: _portCtrl.text,
+        novPin: _pinCtrl.text,
+        novWifiSsid: _ssidCtrl.text,
+        novWifiPass: _wifiPassCtrl.text,
+        novProfil: profil,
+        novaKonfiguracija: _sestaviKonfiguracijo(provider),
+      );
+      uspeh = await provider.poveziInOsvezi();
+    }
     if (!mounted) return;
 
     if (uspeh) {
@@ -479,7 +510,52 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+
+              // HITRA ENOTNA QR PRIJAVA
+              Card(
+                color: pal.primary.withValues(alpha: 0.08),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: pal.primary.withValues(alpha: 0.35)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.qr_code_2_rounded, color: pal.primary, size: 22),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Enotna QR prijava (Wi-Fi Burst)',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14.5,
+                                color: pal.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Ena QR koda iz SK-Evidence samodejno prenese IP, PIN, Wi-Fi Hotspot in vaš sodniški profil ter podpis.',
+                        style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: _skenirajQr,
+                        icon: const Icon(Icons.qr_code_scanner_rounded),
+                        label: const Text('Skeniraj enotno QR kodo iz SK-Evidence'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
 
               // KORAK 1: PODATKI SODNIKA
               Card(
@@ -651,8 +727,7 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
 
                       // Kompaktni razširljivi podpis sodnika
                       if (!_urejaPodpis &&
-                          _podpisSodnikaBase64 != null &&
-                          _podpisSodnikaBase64!.isNotEmpty)
+                          SignatureVectorCodec.hasValidSignature(_podpisSodnikaBase64))
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
@@ -670,9 +745,9 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
                                   borderRadius: BorderRadius.circular(6),
                                   border: Border.all(color: pal.border),
                                 ),
-                                child: Image.memory(
-                                  base64Decode(_podpisSodnikaBase64!),
-                                  fit: BoxFit.contain,
+                                child: SignaturePreviewWidget(
+                                  rawSignature: _podpisSodnikaBase64!,
+                                  penColor: const Color(0xFF141B17),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -722,13 +797,15 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
                             Align(
                               alignment: Alignment.centerRight,
                               child: FilledButton.tonalIcon(
-                                onPressed: () async {
+                                onPressed: () {
                                   if (_podpisCtrl.isEmpty) return;
-                                  final bytes = await _podpisCtrl.toPngBytes();
-                                  if (bytes != null && bytes.isNotEmpty) {
+                                  final encoded = SignatureVectorCodec.encodeFromController(
+                                    _podpisCtrl,
+                                  );
+                                  if (encoded != null && encoded.isNotEmpty) {
                                     HapticFeedback.mediumImpact();
                                     setState(() {
-                                      _podpisSodnikaBase64 = base64Encode(bytes);
+                                      _podpisSodnikaBase64 = encoded;
                                       _urejaPodpis = false;
                                     });
                                   }
@@ -847,6 +924,7 @@ class _PovezavaZaslonState extends State<PovezavaZaslon> {
                         children: [
                           TextField(
                             controller: _ssidCtrl,
+                            onChanged: (_) => setState(() {}),
                             decoration: const InputDecoration(
                               labelText: 'Wi-Fi SSID (iz QR kode)',
                               prefixIcon: Icon(Icons.wifi_rounded),

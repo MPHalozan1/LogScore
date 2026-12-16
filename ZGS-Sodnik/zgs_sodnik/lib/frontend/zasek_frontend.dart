@@ -20,6 +20,7 @@
 //   - Built MeritveniZapisnik -> ZakljuciZapisnikZaslon -> POST /api/rezultat (key 'zasek', 'casZasek')
 // ============================================================================
 
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -82,7 +83,9 @@ class _ZasekZaslonState extends State<ZasekZaslon> {
   bool _prepovedanoOznacevanje = false;
   VarnostneKazniModel _varnost = const VarnostneKazniModel();
   bool _imaObstojecZapisnik = false;
-  bool _imaSpremembe = false;
+  late String _zacetniVhodJson;
+  bool get _imaSpremembe =>
+      jsonEncode(_sestaviVhod().toJson()) != _zacetniVhodJson;
 
   @override
   void initState() {
@@ -162,6 +165,7 @@ class _ZasekZaslonState extends State<ZasekZaslon> {
           ? _neujemanjeMm.toStringAsFixed(0)
           : '',
     );
+    _zacetniVhodJson = jsonEncode(_sestaviVhod().toJson());
   }
 
   @override
@@ -299,11 +303,7 @@ class _ZasekZaslonState extends State<ZasekZaslon> {
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
         ),
-        body: Listener(
-          onPointerDown: (_) {
-            if (!_imaSpremembe) _imaSpremembe = true;
-          },
-          child: Column(
+        body: Column(
             children: [
               RezultatHudVrstica(
                 tockeCas: rez.tockeCas,
@@ -656,9 +656,8 @@ class _ZasekZaslonState extends State<ZasekZaslon> {
                                   ),
                                   onChanged: (val) => setState(() {
                                     _visinaLevoMm = parseDoubleSl(val, 0.0);
-                                    if (_visinaLevoMm < 0) {
-                                      _negativnaVisinaScetine = true;
-                                    }
+                                    _negativnaVisinaScetine =
+                                        _visinaLevoMm < 0 || _visinaDesnoMm < 0;
                                   }),
                                 ),
                               ),
@@ -683,9 +682,8 @@ class _ZasekZaslonState extends State<ZasekZaslon> {
                                   ),
                                   onChanged: (val) => setState(() {
                                     _visinaDesnoMm = parseDoubleSl(val, 0.0);
-                                    if (_visinaDesnoMm < 0) {
-                                      _negativnaVisinaScetine = true;
-                                    }
+                                    _negativnaVisinaScetine =
+                                        _visinaLevoMm < 0 || _visinaDesnoMm < 0;
                                   }),
                                 ),
                               ),
@@ -806,7 +804,6 @@ class _ZasekZaslonState extends State<ZasekZaslon> {
           ),
         ],
       ),
-        ),
       ),
     );
   }

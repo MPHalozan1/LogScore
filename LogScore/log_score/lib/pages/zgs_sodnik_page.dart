@@ -1,7 +1,7 @@
 //**************************************************************************
 // Page 4 (ZGS-Sodnik) dedicated standalone presentation of the Android    *
-// mobile field judging app, 6 official forestry disciplines, Wi-Fi Burst  *
-// sync, signature rules, and APK download with scannable QR code.         *
+// mobile field judging app, interactive stopwatch & signature preview,    *
+// 6 official forestry disciplines, and APK download with scannable QR.    *
 //**************************************************************************
 
 import 'package:flutter/material.dart';
@@ -13,7 +13,8 @@ import 'page_routes.dart';
 
 //**************************************************************************
 // ZgsSodnikPage showcases the mobile field app with an interactive phone  *
-// screen switcher, 6 discipline cards, and Android APK QR card.           *
+// mockup (live stopwatch, penalty toggle, signature canvas), 6 discipline *
+// cards, and Android APK QR download card.                                *
 //**************************************************************************
 class ZgsSodnikPage extends StatefulWidget {
   final ValueChanged<LogScorePage> onNavigate;
@@ -26,6 +27,7 @@ class ZgsSodnikPage extends StatefulWidget {
 
 class _ZgsSodnikPageState extends State<ZgsSodnikPage> {
   ZgsSodnikView _view = ZgsSodnikView.home;
+  int _queuedCount = 2;
 
   @override
   Widget build(BuildContext context) {
@@ -34,31 +36,43 @@ class _ZgsSodnikPageState extends State<ZgsSodnikPage> {
     final isWide = width >= 940;
 
     final tabs = [
-      (ZgsSodnikView.home, 'Nadzorna plošča', Icons.grid_view_rounded),
-      (ZgsSodnikView.scoring, 'Štoparica & Meritve', Icons.timer_outlined),
-      (ZgsSodnikView.signature, 'Podpis zapisnika', Icons.draw_outlined),
+      (
+        value: ZgsSodnikView.home,
+        label: 'Nadzorna plošča',
+        icon: Icons.grid_view_rounded,
+      ),
+      (
+        value: ZgsSodnikView.scoring,
+        label: 'Štoparica & Meritve',
+        icon: Icons.timer_outlined,
+      ),
+      (
+        value: ZgsSodnikView.signature,
+        label: 'Podpis & Burst',
+        icon: Icons.draw_outlined,
+      ),
     ];
 
     final highlights = [
       (
         Icons.qr_code_scanner_rounded,
         'Enotna QR prijava sodnika',
-        'Brez ročnega tipkanja IP-ja, vrat ali parjenja posameznih tekmovalcev. Ena QR koda prenese povezavo, Wi-Fi, OE in podpis sodnika.'
+        'Brez ročnega tipkanja IP-ja ali parjenja tekmovalcev. Eno skeniranje prenese povezavo, Wi-Fi, Ime, Priimek, OE ter podpis sodnika.',
       ),
       (
         Icons.bolt_rounded,
         'Wi-Fi Burst (Poveži -> Pošlji -> Odklopi)',
-        'Med ocenjevanjem je telefon odklopljen od dostopne točke. Ob oddaji se poveže le za hip, odda vrsto in sprosti mesto drugim sodnikom.'
+        'Med sojenjem je telefon odklopljen. Ob oddaji se poveže prek WifiNetworkSpecifier, pošlje vrsto (client_uuid) in se takoj odklopi.',
       ),
       (
         Icons.draw_outlined,
-        'Pametno upravljanje podpisov',
-        'Podpis sodnika se shrani enkrat in samodejno priloži vsem zapisnikom, podpis tekmovalca pa je za vsako ocenjevanje vedno svež in prazen.'
+        'Samodejni podpis sodnika, svež za tekmovalca',
+        'Podpis sodnika se shrani enkrat in priloži vsem zapisnikom, podpis tekmovalca pa je za vsako ocenjevanje vedno prazen.',
       ),
       (
         Icons.wb_sunny_outlined,
-        'Berljivo na soncu in v mraku',
-        'Visokokontrastni svetli in temni način z velikimi gumbi za rokavice ter tabelaričnimi številkami za zanesljivo terensko delo.'
+        'Svetli & temni način za teren',
+        'Visokokontrastni svetli in temni način z velikimi gumbi za delo v rokavicah in tabelaričnimi številkami za štoparico.',
       ),
     ];
 
@@ -74,50 +88,74 @@ class _ZgsSodnikPageState extends State<ZgsSodnikPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.only(top: isWide ? 48 : 28, bottom: 38),
-          child: ContentContainer(
-            child: isWide
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        flex: 6,
-                        child: _ZgsLeftColumn(
+        TopographicBackdrop(
+          child: Padding(
+            padding: EdgeInsets.only(top: isWide ? 46 : 26, bottom: 42),
+            child: ContentContainer(
+              child: isWide
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          flex: 7,
+                          child: _ZgsLeftColumn(
+                            pal: pal,
+                            tabs: tabs,
+                            activeView: _view,
+                            onSelectView: (v) => setState(() => _view = v),
+                            highlights: highlights,
+                          ),
+                        ),
+                        const SizedBox(width: 36),
+                        Expanded(
+                          flex: 5,
+                          child: ZgsSodnikMobileMockup(
+                            view: _view,
+                            queuedCount: _queuedCount,
+                            onViewChanged: (v) => setState(() => _view = v),
+                            onTriggerBurst: () {
+                              setState(() => _queuedCount = 0);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: const Text(
+                                    'Wi-Fi Burst simuliran: čakalna vrsta varno oddana in Wi-Fi sproščen.',
+                                  ),
+                                  backgroundColor: pal.primary,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _ZgsLeftColumn(
                           pal: pal,
                           tabs: tabs,
                           activeView: _view,
                           onSelectView: (v) => setState(() => _view = v),
                           highlights: highlights,
                         ),
-                      ),
-                      const SizedBox(width: 36),
-                      Expanded(
-                        flex: 4,
-                        child: ZgsSodnikMobileMockup(view: _view),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _ZgsLeftColumn(
-                        pal: pal,
-                        tabs: tabs,
-                        activeView: _view,
-                        onSelectView: (v) => setState(() => _view = v),
-                        highlights: highlights,
-                      ),
-                      const SizedBox(height: 28),
-                      ZgsSodnikMobileMockup(view: _view),
-                    ],
-                  ),
+                        const SizedBox(height: 28),
+                        ZgsSodnikMobileMockup(
+                          view: _view,
+                          queuedCount: _queuedCount,
+                          onViewChanged: (v) => setState(() => _view = v),
+                          onTriggerBurst: () {
+                            setState(() => _queuedCount = 0);
+                          },
+                        ),
+                      ],
+                    ),
+            ),
           ),
         ),
 
-        // 6 uradnih disciplin
+        // 6 official forestry disciplines
         Container(
-          padding: const EdgeInsets.symmetric(vertical: 50),
+          padding: const EdgeInsets.symmetric(vertical: 54),
           decoration: BoxDecoration(
             color: pal.surfaceSubtle,
             border: Border.symmetric(horizontal: BorderSide(color: pal.border)),
@@ -135,7 +173,8 @@ class _ZgsSodnikPageState extends State<ZgsSodnikPage> {
                   'Vseh 6 uradnih gozdarskih disciplin v žepu',
                   style: TextStyle(
                     fontSize: isWide ? 28 : 22,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
                     color: pal.textPrimary,
                   ),
                 ),
@@ -202,9 +241,9 @@ class _ZgsSodnikPageState extends State<ZgsSodnikPage> {
           ),
         ),
 
-        // Prenos APK s QR kodo
+        // APK download with QR
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 50),
+          padding: const EdgeInsets.symmetric(vertical: 54),
           child: ContentContainer(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -230,7 +269,7 @@ class _ZgsSodnikPageState extends State<ZgsSodnikPage> {
 
 class _ZgsLeftColumn extends StatelessWidget {
   final LogScorePalette pal;
-  final List<(ZgsSodnikView, String, IconData)> tabs;
+  final List<({ZgsSodnikView value, String label, IconData icon})> tabs;
   final ZgsSodnikView activeView;
   final ValueChanged<ZgsSodnikView> onSelectView;
   final List<(IconData, String, String)> highlights;
@@ -257,88 +296,112 @@ class _ZgsLeftColumn extends StatelessWidget {
         Text(
           'ZGS-Sodnik — Hitro in natančno ocenjevanje na terenu',
           style: TextStyle(
-            fontSize: width >= 940 ? 34 : 26,
+            fontSize: width >= 940 ? 36 : 26,
             fontWeight: FontWeight.w900,
-            letterSpacing: -0.6,
+            letterSpacing: -0.7,
             color: pal.textPrimary,
           ),
         ),
         const SizedBox(height: 10),
         Text(
-          'Zasnovana posebej za sodnike ZGS na deloviščih: vgrajeni kalkulatorji, dvojna štoparica, zaklep štarta brez prve pomoči, digitalni podpisi ter zanesljiva offline vrsta.',
-          style: TextStyle(fontSize: 15.5, height: 1.55, color: pal.textSecondary),
+          'Zasnovana za sodnike ZGS na deloviščih: vgrajeni kalkulatorji, interaktivna dvojna štoparica, zaklep štarta brez prve pomoči, vektorski podpisi in Wi-Fi Burst sinhronizacija.',
+          style: TextStyle(fontSize: 15.5, height: 1.6, color: pal.textSecondary),
         ),
         const SizedBox(height: 18),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: tabs.map((t) {
-            final active = activeView == t.$1;
-            return ChoiceChip(
-              avatar: Icon(t.$3, size: 16, color: active ? Colors.white : pal.primary),
-              label: Text(
-                t.$2,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: active ? Colors.white : pal.textPrimary,
-                ),
-              ),
-              selected: active,
-              selectedColor: pal.primary,
-              backgroundColor: pal.surface,
-              side: BorderSide(color: active ? pal.primary : pal.border),
-              onSelected: (_) => onSelectView(t.$1),
-            );
-          }).toList(),
+        EditorialSegmentedControl<ZgsSodnikView>(
+          items: tabs,
+          selectedValue: activeView,
+          onChanged: onSelectView,
         ),
         const SizedBox(height: 22),
-        ...highlights.map((h) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: InteractiveSurfaceCard(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(9),
-                    decoration: BoxDecoration(
-                      color: pal.primarySoft,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(h.$1, color: pal.primary, size: 19),
+        LayoutBuilder(
+          builder: (ctx, c) {
+            final twoCol = c.maxWidth >= 540;
+            if (!twoCol) {
+              return Column(
+                children: highlights
+                    .map(
+                      (h) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _ZgsHighlightCard(pal: pal, h: h),
+                      ),
+                    )
+                    .toList(),
+              );
+            }
+            return Column(
+              children: [
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _ZgsHighlightCard(pal: pal, h: highlights[0])),
+                      const SizedBox(width: 12),
+                      Expanded(child: _ZgsHighlightCard(pal: pal, h: highlights[1])),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          h.$2,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
-                            color: pal.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          h.$3,
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.45,
-                            color: pal.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
+                ),
+                const SizedBox(height: 12),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _ZgsHighlightCard(pal: pal, h: highlights[2])),
+                      const SizedBox(width: 12),
+                      Expanded(child: _ZgsHighlightCard(pal: pal, h: highlights[3])),
+                    ],
                   ),
-                ],
-              ),
-            ),
-          );
-        }),
+                ),
+              ],
+            );
+          },
+        ),
       ],
+    );
+  }
+}
+
+class _ZgsHighlightCard extends StatelessWidget {
+  final LogScorePalette pal;
+  final (IconData, String, String) h;
+
+  const _ZgsHighlightCard({required this.pal, required this.h});
+
+  @override
+  Widget build(BuildContext context) {
+    return InteractiveSurfaceCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: pal.primarySoft,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(h.$1, color: pal.primary, size: 18),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            h.$2,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: pal.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            h.$3,
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.45,
+              color: pal.textSecondary,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

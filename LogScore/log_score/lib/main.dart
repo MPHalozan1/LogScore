@@ -1,9 +1,11 @@
 //**************************************************************************
 // Entry point and top-level navigation shell for the LogScore Web       *
-// presentation & download site. Hosts the sticky navigation bar, Light /  *
-// Dark mode switcher, smooth page transitions across all four pages,      *
-// mobile drawer, and persistent footer.                                   *
+// presentation & download site. Features a frosted-glass sticky nav bar   *
+// with scroll progress indicator, smooth page transitions, drawer, and    *
+// structured multi-column footer.                                         *
 //**************************************************************************
+
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
@@ -21,7 +23,8 @@ void main() {
 }
 
 //**************************************************************************
-// Root MaterialApp managing ThemeMode (Light/Dark) and the active route.  *
+// Root MaterialApp managing ThemeMode (Light/Dark), scroll telemetry, and  *
+// the active page route.                                                  *
 //**************************************************************************
 class LogScoreWebApp extends StatefulWidget {
   const LogScoreWebApp({super.key});
@@ -35,37 +38,71 @@ class _LogScoreWebAppState extends State<LogScoreWebApp> {
   LogScorePage _activePage = LogScorePage.welcome;
 
   final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final GlobalKey _downloadsKey = GlobalKey();
   final GlobalKey _contactKey = GlobalKey();
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  double _scrollProgress = 0.0;
+  bool _isScrolled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScrollChanged);
+  }
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScrollChanged);
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onScrollChanged() {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    final maxExtent = pos.maxScrollExtent;
+    final progress =
+        maxExtent > 0 ? (pos.pixels / maxExtent).clamp(0.0, 1.0) : 0.0;
+    final scrolled = pos.pixels > 8;
+    if ((progress - _scrollProgress).abs() > 0.008 || scrolled != _isScrolled) {
+      setState(() {
+        _scrollProgress = progress;
+        _isScrolled = scrolled;
+      });
+    }
   }
 
   void _toggleTheme() {
     setState(() {
       _themeMode =
-          _themeMode == ThemeMode.light ? ThemeMode.dark : ThemeMode.light;
+          _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
     });
   }
 
   void _navigateTo(LogScorePage page) {
-    if (_activePage != page) {
-      setState(() => _activePage = page);
+    if (_activePage == page) {
+      if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
+        _scrollCtrl.animateTo(
+          0,
+          duration: const Duration(milliseconds: 380),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      return;
     }
-    if (_scrollCtrl.hasClients) {
-      _scrollCtrl.animateTo(
-        0,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-      );
-    }
+    setState(() {
+      _activePage = page;
+      _scrollProgress = 0.0;
+      _isScrolled = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.jumpTo(0);
+      }
+    });
   }
 
-  // Navigates to Home and scrolls directly to the Downloads or Contact anchor.
   void _jumpToHomeSection(GlobalKey targetKey) {
     if (_activePage != LogScorePage.welcome) {
       setState(() => _activePage = LogScorePage.welcome);
@@ -82,7 +119,7 @@ class _LogScoreWebAppState extends State<LogScoreWebApp> {
       ctx,
       duration: const Duration(milliseconds: 520),
       curve: Curves.easeOutCubic,
-      alignment: 0.06,
+      alignment: 0.08,
     );
   }
 
@@ -139,45 +176,51 @@ class _LogScoreWebAppState extends State<LogScoreWebApp> {
                       _jumpToHomeSection(_downloadsKey);
                     },
                   ),
-            body: Column(
+            body: Stack(
               children: [
-                // Sticky top navigation bar
-                _TopNavBar(
-                  activePage: _activePage,
-                  isDark: isDark,
-                  isDesktopNav: isDesktopNav,
-                  onNavigate: _navigateTo,
-                  onToggleTheme: _toggleTheme,
-                  onOpenDownloads: () => _jumpToHomeSection(_downloadsKey),
-                  onOpenMobileMenu: () => _scaffoldKey.currentState?.openEndDrawer(),
-                ),
-
-                // Scrollable active page + footer
-                Expanded(
+                // Scrollable page body underneath frosted-glass top navigation
+                Positioned.fill(
                   child: SingleChildScrollView(
                     controller: _scrollCtrl,
+                    padding: const EdgeInsets.only(top: 70),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 260),
+                          duration: const Duration(milliseconds: 240),
                           switchInCurve: Curves.easeOutCubic,
                           switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, anim) {
-                            return FadeTransition(
-                              opacity: anim,
-                              child: child,
-                            );
-                          },
+                          transitionBuilder: (child, anim) =>
+                              FadeTransition(opacity: anim, child: child),
                           child: pageContent,
                         ),
                         _WebFooter(
                           activePage: _activePage,
                           onNavigate: _navigateTo,
+                          onOpenDownloads: () => _jumpToHomeSection(_downloadsKey),
                           onOpenContact: () => _jumpToHomeSection(_contactKey),
                         ),
                       ],
                     ),
+                  ),
+                ),
+
+                // Floating glassmorphic sticky navigation bar + scroll progress
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _TopNavBar(
+                    activePage: _activePage,
+                    isDark: isDark,
+                    isDesktopNav: isDesktopNav,
+                    isScrolled: _isScrolled,
+                    scrollProgress: _scrollProgress,
+                    onNavigate: _navigateTo,
+                    onToggleTheme: _toggleTheme,
+                    onOpenDownloads: () => _jumpToHomeSection(_downloadsKey),
+                    onOpenMobileMenu: () =>
+                        _scaffoldKey.currentState?.openEndDrawer(),
                   ),
                 ),
               ],
@@ -193,6 +236,8 @@ class _TopNavBar extends StatelessWidget {
   final LogScorePage activePage;
   final bool isDark;
   final bool isDesktopNav;
+  final bool isScrolled;
+  final double scrollProgress;
   final ValueChanged<LogScorePage> onNavigate;
   final VoidCallback onToggleTheme;
   final VoidCallback onOpenDownloads;
@@ -202,6 +247,8 @@ class _TopNavBar extends StatelessWidget {
     required this.activePage,
     required this.isDark,
     required this.isDesktopNav,
+    required this.isScrolled,
+    required this.scrollProgress,
     required this.onNavigate,
     required this.onToggleTheme,
     required this.onOpenDownloads,
@@ -211,8 +258,9 @@ class _TopNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = LogScorePalette.of(context);
+
     final brandEmblem = InkWell(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       onTap: () => onNavigate(LogScorePage.welcome),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
@@ -220,11 +268,22 @@ class _TopNavBar extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 34,
-              height: 34,
+              width: 36,
+              height: 36,
               decoration: BoxDecoration(
-                color: pal.primary,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [pal.primary, pal.accent],
+                ),
                 borderRadius: BorderRadius.circular(10),
+                boxShadow: [
+                  BoxShadow(
+                    color: pal.primary.withValues(alpha: 0.28),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
               ),
               child: const Icon(
                 Icons.forest_rounded,
@@ -245,7 +304,7 @@ class _TopNavBar extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 16.5,
                       fontWeight: FontWeight.w900,
-                      letterSpacing: -0.2,
+                      letterSpacing: -0.3,
                       color: pal.textPrimary,
                     ),
                   ),
@@ -267,113 +326,162 @@ class _TopNavBar extends StatelessWidget {
       ),
     );
 
-    return Container(
-      height: 68,
-      decoration: BoxDecoration(
-        color: pal.surface.withValues(alpha: 0.96),
-        border: Border(bottom: BorderSide(color: pal.border)),
-      ),
-      child: ContentContainer(
-        child: Row(
-          children: [
-            // Brand emblem (Flexible on narrow viewports so mobile never overflows)
-            if (isDesktopNav) brandEmblem else Flexible(child: brandEmblem),
-
-            const SizedBox(width: 8),
-
-            if (isDesktopNav) ...[
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: 70,
+          decoration: BoxDecoration(
+            color: (isScrolled ? pal.surface : pal.canvas)
+                .withValues(alpha: isDark ? 0.84 : 0.88),
+            border: Border(
+              bottom: BorderSide(
+                color: isScrolled ? pal.borderStrong : pal.border,
+              ),
+            ),
+            boxShadow: isScrolled
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.05),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Column(
+            children: [
               Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
+                child: ContentContainer(
                   child: Row(
-                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      ...LogScorePage.values.map((page) {
-                        final selected = page == activePage;
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 1),
-                          child: TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor:
-                                  selected ? pal.primary : pal.textSecondary,
-                              backgroundColor: selected
-                                  ? pal.primarySoft
-                                  : Colors.transparent,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 9,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            onPressed: () => onNavigate(page),
-                            child: Text(
-                              page.navTitle,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: selected
-                                    ? FontWeight.w800
-                                    : FontWeight.w600,
-                              ),
+                      if (isDesktopNav)
+                        brandEmblem
+                      else
+                        Flexible(child: brandEmblem),
+                      const SizedBox(width: 8),
+                      if (isDesktopNav) ...[
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ...LogScorePage.values.map((page) {
+                                  final selected = page == activePage;
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 1),
+                                    child: TextButton(
+                                      key: ValueKey('top_nav_${page.name}'),
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: selected
+                                            ? pal.primary
+                                            : pal.textSecondary,
+                                        backgroundColor: selected
+                                            ? pal.primarySoft
+                                            : Colors.transparent,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 9,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                      ),
+                                      onPressed: () => onNavigate(page),
+                                      child: Text(
+                                        page.navTitle,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: selected
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                                const SizedBox(width: 6),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 9,
+                                    ),
+                                  ),
+                                  onPressed: onOpenDownloads,
+                                  icon: const Icon(Icons.download_rounded, size: 15),
+                                  label: const Text(
+                                    'Prenosi',
+                                    style: TextStyle(fontSize: 12.5),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  tooltip: 'GitHub (@${AppConfig.githubHandle})',
+                                  onPressed: () => ActionLinkHelper.openUrl(
+                                    context,
+                                    AppConfig.sourceRepoUrl,
+                                  ),
+                                  icon: Icon(
+                                    Icons.code_rounded,
+                                    color: pal.textSecondary,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: isDark
+                                      ? 'Preklopi na svetli način'
+                                      : 'Preklopi na temni način',
+                                  onPressed: onToggleTheme,
+                                  icon: Icon(
+                                    isDark
+                                        ? Icons.light_mode_outlined
+                                        : Icons.dark_mode_outlined,
+                                    color: pal.textPrimary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        );
-                      }),
-                      const SizedBox(width: 6),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 9,
+                        ),
+                      ] else ...[
+                        const Spacer(),
+                        IconButton(
+                          tooltip: isDark
+                              ? 'Preklopi na svetli način'
+                              : 'Preklopi na temni način',
+                          onPressed: onToggleTheme,
+                          icon: Icon(
+                            isDark
+                                ? Icons.light_mode_outlined
+                                : Icons.dark_mode_outlined,
+                            color: pal.textPrimary,
                           ),
                         ),
-                        onPressed: onOpenDownloads,
-                        icon: const Icon(Icons.download_rounded, size: 15),
-                        label: const Text('Prenosi', style: TextStyle(fontSize: 12.5)),
-                      ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        tooltip: 'GitHub (@${AppConfig.githubHandle})',
-                        onPressed: () => ActionLinkHelper.openUrl(
-                          context,
-                          AppConfig.sourceRepoUrl,
+                        IconButton(
+                          tooltip: 'Odpri meni',
+                          onPressed: onOpenMobileMenu,
+                          icon: Icon(Icons.menu_rounded, color: pal.textPrimary),
                         ),
-                        icon: Icon(Icons.code_rounded, color: pal.textSecondary),
-                      ),
-                      IconButton(
-                        tooltip: isDark
-                            ? 'Preklopi na svetli način'
-                            : 'Preklopi na temni način',
-                        onPressed: onToggleTheme,
-                        icon: Icon(
-                          isDark
-                              ? Icons.light_mode_outlined
-                              : Icons.dark_mode_outlined,
-                          color: pal.textPrimary,
-                        ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
               ),
-            ] else ...[
-              const Spacer(),
-              IconButton(
-                tooltip: isDark ? 'Preklopi na svetli način' : 'Preklopi na temni način',
-                onPressed: onToggleTheme,
-                icon: Icon(
-                  isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-                  color: pal.textPrimary,
+              // Subtle 2px scroll-progress bar
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: scrollProgress,
+                  child: Container(
+                    height: 2,
+                    color: pal.primary,
+                  ),
                 ),
               ),
-              IconButton(
-                tooltip: 'Odpri meni',
-                onPressed: onOpenMobileMenu,
-                icon: Icon(Icons.menu_rounded, color: pal.textPrimary),
-              ),
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -409,26 +517,48 @@ class _MobileNavDrawer extends StatelessWidget {
               Row(
                 children: [
                   Container(
-                    width: 34,
-                    height: 34,
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
-                      color: pal.primary,
+                      gradient: LinearGradient(
+                        colors: [pal.primary, pal.accent],
+                      ),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.forest_rounded, color: Colors.white, size: 18),
+                    child: const Icon(
+                      Icons.forest_rounded,
+                      color: Colors.white,
+                      size: 19,
+                    ),
                   ),
                   const SizedBox(width: 10),
-                  Text(
-                    AppConfig.appName,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: pal.textPrimary,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppConfig.appName,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            color: pal.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          '${AppConfig.appVersion} • Offline ekosistem',
+                          style: TextStyle(fontSize: 11.5, color: pal.textSecondary),
+                        ),
+                      ],
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Zapri meni',
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close_rounded, color: pal.textSecondary),
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               const Divider(),
               const SizedBox(height: 12),
               ...LogScorePage.values.map((page) {
@@ -438,6 +568,11 @@ class _MobileNavDrawer extends StatelessWidget {
                   child: ListTile(
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(
+                        color: selected
+                            ? pal.primary.withValues(alpha: 0.35)
+                            : Colors.transparent,
+                      ),
                     ),
                     selected: selected,
                     selectedTileColor: pal.primarySoft,
@@ -452,11 +587,14 @@ class _MobileNavDrawer extends StatelessWidget {
                         color: selected ? pal.primary : pal.textPrimary,
                       ),
                     ),
+                    trailing: selected
+                        ? Icon(Icons.arrow_forward_ios_rounded, size: 13, color: pal.primary)
+                        : null,
                     onTap: () => onSelectPage(page),
                   ),
                 );
               }),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               FilledButton.icon(
                 onPressed: onOpenDownloads,
                 icon: const Icon(Icons.download_rounded, size: 18),
@@ -481,7 +619,14 @@ class _MobileNavDrawer extends StatelessWidget {
                   'GitHub (@${AppConfig.githubHandle})',
                   style: TextStyle(color: pal.textSecondary, fontWeight: FontWeight.w600),
                 ),
-                onTap: () => ActionLinkHelper.openUrl(context, AppConfig.githubUrl),
+                onTap: () => ActionLinkHelper.openUrl(context, AppConfig.sourceRepoUrl),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Text(
+                  'Avtor: ${AppConfig.authorName}',
+                  style: TextStyle(fontSize: 11.5, color: pal.textSecondary),
+                ),
               ),
             ],
           ),
@@ -494,11 +639,13 @@ class _MobileNavDrawer extends StatelessWidget {
 class _WebFooter extends StatelessWidget {
   final LogScorePage activePage;
   final ValueChanged<LogScorePage> onNavigate;
+  final VoidCallback onOpenDownloads;
   final VoidCallback onOpenContact;
 
   const _WebFooter({
     required this.activePage,
     required this.onNavigate,
+    required this.onOpenDownloads,
     required this.onOpenContact,
   });
 
@@ -506,7 +653,7 @@ class _WebFooter extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = LogScorePalette.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 30),
+      padding: const EdgeInsets.symmetric(vertical: 40),
       decoration: BoxDecoration(
         color: pal.surface,
         border: Border(top: BorderSide(color: pal.border)),
@@ -514,71 +661,120 @@ class _WebFooter extends StatelessWidget {
       child: ContentContainer(
         child: LayoutBuilder(
           builder: (ctx, c) {
-            final narrow = c.maxWidth < 740;
-            final brand = Column(
+            final narrow = c.maxWidth < 780;
+
+            final brandCol = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: pal.primary,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.forest_rounded, color: Colors.white, size: 15),
+                    ),
+                    const SizedBox(width: 9),
+                    Text(
+                      '${AppConfig.appName} ${AppConfig.appVersion}',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        color: pal.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: Text(
+                    '100 % offline platforma za vodenje gozdarskih tekmovanj po pravilniku ZGS / IALC 2022. Razvito za zanesljivo delo v gozdu in tajništvu.',
+                    style: TextStyle(fontSize: 13, height: 1.5, color: pal.textSecondary),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Text(
-                  '© 2026 ${AppConfig.authorName} (${AppConfig.githubHandle}) • ${AppConfig.appName} ${AppConfig.appVersion}',
+                  '© 2026 ${AppConfig.authorName} (@${AppConfig.githubHandle})',
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                     color: pal.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 4),
+              ],
+            );
+
+            final navCol = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  'Kontakt: ${AppConfig.contactEmail} • 100 % offline sistem za gozdarska tekmovanja',
-                  style: TextStyle(fontSize: 12.5, color: pal.textSecondary),
+                  'NAVIGACIJA',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.8,
+                    color: pal.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...LogScorePage.values.map(
+                  (page) => Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: InkWell(
+                      onTap: () => onNavigate(page),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          page.navTitle,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: page == activePage
+                                ? FontWeight.w800
+                                : FontWeight.w600,
+                            color: page == activePage
+                                ? pal.primary
+                                : pal.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             );
 
-            final links = Wrap(
-              spacing: 12,
-              runSpacing: 6,
+            final contactCol = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ...LogScorePage.values.map((page) {
-                  return TextButton(
-                    onPressed: () => onNavigate(page),
-                    child: Text(
-                      page.navTitle,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: page == activePage
-                            ? FontWeight.w800
-                            : FontWeight.w600,
-                        color: page == activePage
-                            ? pal.primary
-                            : pal.textSecondary,
-                      ),
-                    ),
-                  );
-                }),
-                TextButton(
-                  onPressed: onOpenContact,
-                  child: Text(
-                    'Kontakt',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: pal.textSecondary,
-                    ),
+                Text(
+                  'PRENOSI & KONTAKT',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.8,
+                    color: pal.textSecondary,
                   ),
                 ),
-                TextButton(
-                  onPressed: () => ActionLinkHelper.openUrl(
+                const SizedBox(height: 8),
+                _footerLink('Prenosi (APK & Desktop)', onOpenDownloads, pal),
+                _footerLink('Avtor & kontakt', onOpenContact, pal),
+                _footerLink(
+                  AppConfig.contactEmail,
+                  () => ActionLinkHelper.openUrl(
                     context,
-                    AppConfig.sourceRepoUrl,
+                    'mailto:${AppConfig.contactEmail}?subject=LogScore',
                   ),
-                  child: Text(
-                    'GitHub',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: pal.textSecondary,
-                    ),
-                  ),
+                  pal,
+                ),
+                _footerLink(
+                  'GitHub (@${AppConfig.githubHandle})',
+                  () => ActionLinkHelper.openUrl(context, AppConfig.sourceRepoUrl),
+                  pal,
                 ),
               ],
             );
@@ -587,20 +783,47 @@ class _WebFooter extends StatelessWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  brand,
-                  const SizedBox(height: 14),
-                  links,
+                  brandCol,
+                  const SizedBox(height: 24),
+                  Wrap(
+                    spacing: 36,
+                    runSpacing: 20,
+                    children: [navCol, contactCol],
+                  ),
                 ],
               );
             }
             return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: brand),
-                const SizedBox(width: 16),
-                links,
+                Expanded(flex: 5, child: brandCol),
+                const SizedBox(width: 24),
+                Expanded(flex: 3, child: navCol),
+                const SizedBox(width: 24),
+                Expanded(flex: 4, child: contactCol),
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  Widget _footerLink(String label, VoidCallback onTap, LogScorePalette pal) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: pal.textPrimary,
+            ),
+          ),
         ),
       ),
     );

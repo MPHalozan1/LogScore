@@ -9,8 +9,8 @@
 //   - lib/main.dart (_ZacetniUsmerjevalnik renders DomovZaslon as authenticated/skipped home)
 //   - lib/frontend/povezava_frontend.dart (_PovezavaZaslonState navigates to DomovZaslon)
 // OUTBOUND CONNECTIONS:
-//   - lib/backend/povezava_backend.dart (PovezavaProvider.dodajAliUrediTekmovalcaLokalno,
-//       posodobiTehnikoTekmovalca, posljiCakajoceRezultate, poveziInOsvezi, izberiTekmovalca,
+//   - lib/backend/povezava_backend.dart (PovezavaProvider.posljiCakajoceRezultate,
+//       posodobiTehnikoTekmovalca, poveziInOsvezi, izberiTekmovalca,
 //       pridobiZapisnik, togglePrikaziVseDiscipline, aktivneDiscipline)
 //   - lib/backend/models.dart (TekmovalecModel, DisciplinaInfo)
 //   - lib/frontend/povezava_frontend.dart (PovezavaZaslon)
@@ -39,175 +39,13 @@ import 'povezava_frontend.dart';
 import 'precizni_rez_frontend.dart';
 import 'zasek_frontend.dart';
 
-// Stateless main field hub reading all reactive state from PovezavaProvider.
-// Hosts competitor selection, offline competitor creation, saw configuration,
-// queue upload button, and routing to all 6 discipline scoring screens.
+//******************************************************************************
+// Stateless main field hub reading all reactive state from PovezavaProvider. *
+// Hosts competitor selection, Wi-Fi Burst queue/sync banner, saw config,     *
+// theme toggle, and routing to all 6 discipline scoring screens.             *
+//******************************************************************************
 class DomovZaslon extends StatelessWidget {
   const DomovZaslon({super.key});
-
-  // Odpre modalni dialog za dodajanje ali urejanje offline tekmovalca
-  // s predlagano naslednjo prosto štartno številko, validacijo podvojene
-  // štartne številke/imena ter stikalom osebne prve pomoči.
-  Future<void> _odpriDodajLokalnegaTekmovalca(
-    BuildContext context,
-    PovezavaProvider provider, {
-    TekmovalecModel? obstojeci,
-  }) async {
-    int naslednjaSt = 1;
-    for (final t in provider.tekmovalci) {
-      if (t.startnaSt >= naslednjaSt) {
-        naslednjaSt = t.startnaSt + 1;
-      }
-    }
-    final stCtrl = TextEditingController(
-      text: '${obstojeci?.startnaSt ?? naslednjaSt}',
-    );
-    final imeCtrl = TextEditingController(text: obstojeci?.ime ?? '');
-    final priimekCtrl = TextEditingController(text: obstojeci?.priimek ?? '');
-    final ekipaCtrl = TextEditingController(text: obstojeci?.ekipa ?? '');
-    int matici = obstojeci?.steviloMatic ?? 2;
-    int skupina = obstojeci?.skupinaZage ?? 2;
-    bool imaPrvoPomoc = obstojeci?.imaPrvoPomoc ?? true;
-    String? napaka;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDlgState) => AlertDialog(
-          title: Text(obstojeci != null ? 'Uredi tekmovalca' : 'Dodaj tekmovalca (Offline)'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: stCtrl,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(
-                    labelText: 'Štartna številka',
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: imeCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Ime *',
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: priimekCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Priimek *',
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: ekipaCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Ekipa / Enota',
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Osebna prva pomoč', style: TextStyle(fontSize: 13)),
-                  value: imaPrvoPomoc,
-                  onChanged: (v) => setDlgState(() => imaPrvoPomoc = v),
-                ),
-                Row(
-                  children: [
-                    const Text('Matice:', style: TextStyle(fontSize: 12)),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('1'),
-                      selected: matici == 1,
-                      onSelected: (_) => setDlgState(() => matici = 1),
-                    ),
-                    const SizedBox(width: 6),
-                    ChoiceChip(
-                      label: const Text('2'),
-                      selected: matici == 2,
-                      onSelected: (_) => setDlgState(() => matici = 2),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    const Text('Žaga:', style: TextStyle(fontSize: 12)),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('Sk. I (≤55)'),
-                      selected: skupina == 1,
-                      onSelected: (_) => setDlgState(() => skupina = 1),
-                    ),
-                    const SizedBox(width: 6),
-                    ChoiceChip(
-                      label: const Text('Sk. II (≥56)'),
-                      selected: skupina == 2,
-                      onSelected: (_) => setDlgState(() => skupina = 2),
-                    ),
-                  ],
-                ),
-                if (napaka != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    napaka!,
-                    style: TextStyle(
-                      color: EditorialMobilePalette.of(context).danger,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Prekliči'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final st = int.tryParse(stCtrl.text.trim()) ?? 0;
-                try {
-                  await provider.dodajAliUrediTekmovalcaLokalno(
-                    obstojeciId: obstojeci?.id,
-                    startnaSt: st,
-                    ime: imeCtrl.text,
-                    priimek: priimekCtrl.text,
-                    ekipa: ekipaCtrl.text,
-                    steviloMatic: matici,
-                    skupinaZage: skupina,
-                    imaPrvoPomoc: imaPrvoPomoc,
-                  );
-                  if (ctx.mounted) Navigator.pop(ctx);
-                } catch (e) {
-                  setDlgState(() => napaka = e.toString().replaceFirst('Invalid argument(s): ', ''));
-                }
-              },
-              child: Text(obstojeci != null ? 'Shrani' : 'Dodaj'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    stCtrl.dispose();
-    imeCtrl.dispose();
-    priimekCtrl.dispose();
-    ekipaCtrl.dispose();
-  }
 
   // Opens quick saw configuration dialog (1/2 clutch nuts for Discipline I and
   // chainsaw displacement group I <=55cm3 / II >=56cm3 for Disciplines II & III),
@@ -328,28 +166,16 @@ class DomovZaslon extends StatelessWidget {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            Row(
-                              children: [
-                                TextButton.icon(
-                                  onPressed: () => _odpriDodajLokalnegaTekmovalca(
-                                    sheetCtx,
-                                    liveProv,
-                                  ),
-                                  icon: const Icon(Icons.person_add_alt_1, size: 18),
-                                  label: const Text('Dodaj'),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.close),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () => Navigator.pop(ctx),
-                                ),
-                              ],
+                            IconButton(
+                              icon: const Icon(Icons.close),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => Navigator.pop(ctx),
                             ),
                           ],
                         ),
                         const SizedBox(height: 8),
                         TextField(
-                          autofocus: true,
+                          autofocus: false,
                           decoration: InputDecoration(
                             hintText: 'Vpiši štartno št., ime ali ekipo...',
                             prefixIcon: const Icon(Icons.search),
@@ -373,7 +199,6 @@ class DomovZaslon extends StatelessWidget {
                                     final t = filtrirani[i];
                                     final jeIzbran =
                                         liveProv.izbranTekmovalec?.id == t.id;
-                                    final jeLokalni = t.id.startsWith('lok_');
                                     return Card(
                                       margin: const EdgeInsets.symmetric(vertical: 4),
                                       color: jeIzbran
@@ -396,77 +221,23 @@ class DomovZaslon extends StatelessWidget {
                                             ),
                                           ),
                                         ),
-                                        title: Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                '${t.ime} ${t.priimek}',
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                            ),
-                                            if (jeLokalni)
-                                              Container(
-                                                margin: const EdgeInsets.only(left: 6),
-                                                padding: const EdgeInsets.symmetric(
-                                                  horizontal: 6,
-                                                  vertical: 2,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.orange.withValues(alpha: 0.18),
-                                                  borderRadius: BorderRadius.circular(6),
-                                                ),
-                                                child: const Text(
-                                                  'Terenski',
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: Colors.deepOrange,
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
+                                        title: Text(
+                                          '${t.ime} ${t.priimek}',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                         ),
                                         subtitle: Text(
                                           '${t.ekipa.isEmpty ? 'Brez ekipe' : t.ekipa} • ${t.skupajTockVsehDisciplin} t',
                                           style: const TextStyle(fontSize: 12),
                                         ),
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (jeLokalni) ...[
-                                              IconButton(
-                                                icon: const Icon(Icons.edit_outlined, size: 18),
-                                                visualDensity: VisualDensity.compact,
-                                                tooltip: 'Uredi tekmovalca',
-                                                onPressed: () =>
-                                                    _odpriDodajLokalnegaTekmovalca(
-                                                  sheetCtx,
-                                                  liveProv,
-                                                  obstojeci: t,
-                                                ),
-                                              ),
-                                              IconButton(
-                                                icon: const Icon(
-                                                  Icons.delete_outline,
-                                                  size: 18,
-                                                  color: Colors.redAccent,
-                                                ),
-                                                visualDensity: VisualDensity.compact,
-                                                tooltip: 'Izbriši offline tekmovalca',
-                                                onPressed: () =>
-                                                    liveProv.izbrisiLokalnegaTekmovalca(t.id),
-                                              ),
-                                            ],
-                                            if (jeIzbran)
-                                              const Icon(
+                                        trailing: jeIzbran
+                                            ? const Icon(
                                                 Icons.check_circle,
                                                 color: Colors.green,
-                                              ),
-                                          ],
-                                        ),
+                                              )
+                                            : null,
                                         onTap: () {
                                           liveProv.izberiTekmovalca(t);
                                           Navigator.pop(ctx);
@@ -500,7 +271,7 @@ class DomovZaslon extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Najprej poveži strežnik ali dodaj tekmovalca v offline načinu!',
+            'Najprej povežite strežnik z enotno QR kodo, da se prenese seznam tekmovalcev.',
           ),
         ),
       );
@@ -602,6 +373,18 @@ class DomovZaslon extends StatelessWidget {
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: provider.isDarkMode ? 'Svetli način' : 'Temni način',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              provider.isDarkMode
+                  ? Icons.light_mode_outlined
+                  : Icons.dark_mode_outlined,
+              size: 20,
+              color: pal.textSecondary,
+            ),
+            onPressed: () => provider.toggleTheme(),
+          ),
           // Offline sync queue flush trigger: visible only while queued payloads exist.
           if (provider.cakajociRezultati.isNotEmpty)
             IconButton(
@@ -613,14 +396,24 @@ class DomovZaslon extends StatelessWidget {
                   color: pal.warning,
                 ),
               ),
-              tooltip: 'Pošlji čakajoče rezultate',
-              onPressed: () async {
-                final st = await provider.posljiCakajoceRezultate();
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Poslanih $st čakajočih rezultatov.')),
-                );
-              },
+              tooltip: 'Pošlji čakajoče rezultate (Wi-Fi Burst)',
+              onPressed: provider.isBurstSyncing
+                  ? null
+                  : () async {
+                      final st = await provider.posljiCakajoceRezultate();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            st > 0
+                                ? 'Poslanih $st čakajočih rezultatov.'
+                                : (provider.burstStatusSporocilo.isNotEmpty
+                                    ? provider.burstStatusSporocilo
+                                    : 'Sinhronizacija ni uspela, rezultati ostajajo v vrsti.'),
+                          ),
+                        ),
+                      );
+                    },
             ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12.0),
@@ -696,40 +489,13 @@ class DomovZaslon extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Hitra vrstica za ponovni priklop ob izpadu ali čakajoče zapisnike
-                      if (!provider.jePovezano && provider.sodnik.jeVeljaven)
+                      // Interactive Wi-Fi Burst Queue & Sync Banner
+                      if (provider.cakajociRezultati.isNotEmpty ||
+                          provider.isBurstSyncing ||
+                          (!provider.jePovezano && provider.sodnik.jeVeljaven))
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: pal.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: pal.border),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.wifi_off_rounded, size: 17, color: pal.warning),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    provider.cakajociRezultati.isNotEmpty
-                                        ? 'Offline • ${provider.cakajociRezultati.length} rezultat(ov) čaka na prenos'
-                                        : 'Offline način • Podatki se shranjujejo lokalno',
-                                    style: TextStyle(fontSize: 12, color: pal.textSecondary, fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                                TextButton(
-                                  style: TextButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                                  ),
-                                  onPressed: provider.seNalaga ? null : () => provider.poveziInOsvezi(),
-                                  child: const Text('Ponovno poveži'),
-                                ),
-                              ],
-                            ),
-                          ),
+                          child: _WifiBurstBanner(provider: provider, pal: pal),
                         ),
 
                       // 1. KARTICA AKTIVNEGA TEKMOVALCA
@@ -752,34 +518,24 @@ class DomovZaslon extends StatelessWidget {
                                       color: pal.textPrimary,
                                     ),
                                   ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Skenirajte enotno QR kodo v SK-Evidenci za prenos štartne liste.',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: pal.textSecondary,
+                                    ),
+                                  ),
                                   const SizedBox(height: 10),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: FilledButton.icon(
-                                          onPressed: () => Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) => const PovezavaZaslon(),
-                                            ),
-                                          ),
-                                          icon: const Icon(Icons.wifi_rounded, size: 18),
-                                          label: const Text('Poveži Hotspot'),
-                                        ),
+                                  FilledButton.icon(
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => const PovezavaZaslon(),
                                       ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: OutlinedButton.icon(
-                                          onPressed: () =>
-                                              _odpriDodajLokalnegaTekmovalca(
-                                            context,
-                                            provider,
-                                          ),
-                                          icon: const Icon(Icons.person_add_outlined, size: 18),
-                                          label: const Text('Dodaj offline'),
-                                        ),
-                                      ),
-                                    ],
+                                    ),
+                                    icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                                    label: const Text('Skeniraj QR / Poveži strežnik'),
                                   ),
                                 ],
                               )
@@ -840,8 +596,7 @@ class DomovZaslon extends StatelessWidget {
                                   if (!tekmovalec.izjavaPodpisana ||
                                       !tekmovalec.imaPrvoPomoc ||
                                       tekmovalec.blokiranNastop ||
-                                      !tekmovalec.tehnicnoBrezhiben ||
-                                      tekmovalec.id.startsWith('lok_')) ...[
+                                      !tekmovalec.tehnicnoBrezhiben) ...[
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 6,
@@ -870,12 +625,6 @@ class DomovZaslon extends StatelessWidget {
                                             tekst: 'Brez 1. pomoči',
                                             barva: pal.warning,
                                             ikona: Icons.medical_services_outlined,
-                                          ),
-                                        if (tekmovalec.id.startsWith('lok_'))
-                                          _UpozorilnaZnacka(
-                                            tekst: 'Terenski vnos (čaka sync)',
-                                            barva: pal.warning,
-                                            ikona: Icons.cloud_off_rounded,
                                           ),
                                       ],
                                     ),
@@ -1202,6 +951,122 @@ class DomovZaslon extends StatelessWidget {
             },
           ),
         ),
+      ),
+    );
+  }
+}
+
+//******************************************************************************
+// Interactive Wi-Fi Burst banner showing pending offline queue count, live   *
+// burst status / retry jitter progress, and immediate burst send button.     *
+//******************************************************************************
+class _WifiBurstBanner extends StatelessWidget {
+  final PovezavaProvider provider;
+  final EditorialMobilePalette pal;
+
+  const _WifiBurstBanner({
+    required this.provider,
+    required this.pal,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final int cakajo = provider.cakajociRezultati.length;
+    final bool imaCakajoce = cakajo > 0;
+    final Color accent = imaCakajoce ? pal.warning : pal.primary;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: imaCakajoce
+            ? pal.warning.withValues(alpha: 0.10)
+            : pal.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: imaCakajoce ? pal.warning.withValues(alpha: 0.5) : pal.border,
+        ),
+      ),
+      child: Row(
+        children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: provider.isBurstSyncing
+                ? SizedBox(
+                    key: const ValueKey('burst_spin'),
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2.2, color: accent),
+                  )
+                : Icon(
+                    key: ValueKey('burst_icon_$imaCakajoce'),
+                    imaCakajoce ? Icons.bolt_rounded : Icons.wifi_tethering_rounded,
+                    size: 19,
+                    color: accent,
+                  ),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  provider.burstStatusSporocilo.isNotEmpty
+                      ? provider.burstStatusSporocilo
+                      : (imaCakajoce
+                          ? 'V vrsti za pošiljanje: $cakajo zapisnik(ov)'
+                          : 'Wi-Fi Burst pripravljen (brez stalne povezave)'),
+                  style: TextStyle(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w700,
+                    color: pal.textPrimary,
+                  ),
+                ),
+                if (imaCakajoce)
+                  Text(
+                    'Telefon ostane odklopljen z omrežja do sinhronizacije.',
+                    style: TextStyle(fontSize: 11, color: pal.textSecondary),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.tonal(
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              backgroundColor: imaCakajoce
+                  ? pal.warning.withValues(alpha: 0.22)
+                  : null,
+            ),
+            onPressed: provider.isBurstSyncing || provider.seNalaga
+                ? null
+                : () async {
+                    if (imaCakajoce) {
+                      final st = await provider.posljiCakajoceRezultate();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            st > 0
+                                ? 'Uspešno poslanih $st rezultatov prek Wi-Fi Burst.'
+                                : (provider.burstStatusSporocilo.isNotEmpty
+                                    ? provider.burstStatusSporocilo
+                                    : 'Vseh 8 Hotspot mest je morda zasedenih. Poskusite čez trenutek.'),
+                          ),
+                        ),
+                      );
+                    } else {
+                      await provider.poveziInOsvezi();
+                    }
+                  },
+            child: Text(
+              imaCakajoce ? 'Pošlji zdaj ($cakajo)' : 'Osveži',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
     );
   }

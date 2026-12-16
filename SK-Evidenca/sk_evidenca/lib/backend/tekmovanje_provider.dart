@@ -48,6 +48,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'database_helper.dart';
 import 'excel_exporter.dart';
 import 'local_server.dart';
 import 'models.dart';
@@ -89,12 +90,15 @@ class TekmovanjeProvider extends ChangeNotifier {
   String? zadnjiSyncHash;
 
   late LocalServerManager server;
+  final DatabaseHelper _db = DatabaseHelper();
+  final Set<String> _obdelaniClientUuids = {};
+  final Set<String> _obdelaniPrvaPomocUuids = {};
   final bool _autoStartServer;
   Process? _liveTvProcess;
 
   // Konstruktor poveže vse povratne klice na LocalServerManager brez krožne
   // odvisnosti ter glede na isStandaloneTvMode bodisi naloži zgolj TV nastavitve
-  // + live_sync JSON, bodisi celotno bazo tekmovanj in omrežne vmesnike.
+  // + live_sync JSON, bodisi celotno SQLite WAL bazo in omrežne vmesnike.
   // Parameter initAsync = false se uporablja v enotskih testih za sinhrono pripravo.
   TekmovanjeProvider({bool initAsync = true, this.isStandaloneTvMode = false})
       : _autoStartServer = initAsync {
@@ -103,7 +107,9 @@ class TekmovanjeProvider extends ChangeNotifier {
       onJudgeLogin: obdelajPrijavoSodnika,
       onOfflineCompetitorSync: obdelajOfflineTekmovalca,
       onCompetitorTechUpdate: obdelajTehnikoTekmovalca,
+      onPrvaPomocSubmit: obdelajPrvoPomoc,
       getTekmovalci: () => aktivnoTekmovanje?.tekmovalci ?? [],
+      getPrvaPomocZapisniki: () => aktivnoTekmovanje?.prvaPomocZapisniki ?? [],
       getKonfiguracija: () => aktivnoTekmovanje?.konfiguracija ?? KonfiguracijaTekmovanja.lokalno(),
       getDatumTekme: () => aktivnoTekmovanje?.datum,
       getZadnjiLiveRezultat: () => zadnjiLiveRezultat,
@@ -117,6 +123,15 @@ class TekmovanjeProvider extends ChangeNotifier {
       }
     }
   }
+
+  // Omogoči odprtje WAL SQLite baze v pomnilniku za enotske teste.
+  Future<void> initDatabase({bool inMemory = false, String? customPath}) async {
+    await _db.open(inMemory: inMemory, customPath: customPath);
+    final loadedUuids = await _db.loadAllClientUuids();
+    _obdelaniClientUuids.addAll(loadedUuids);
+  }
+
+  DatabaseHelper get databaseHelper => _db;
 
   // Pot do začasne datoteke sk_evidenca_live_sync.json v sistemski mapi Temp
   // za medprocesno sinhronizacijo med glavnim oknom (zapisiLiveSyncDatoteko)
@@ -202,11 +217,17 @@ class TekmovanjeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Nalaganje vseh tekmovanj, predlog pravil in nastavitev iz SharedPreferences.
-  // Vključuje samodejno arhiviranje tekmovanj, starejših od 180 dni
-  // (t.isArchived = true), in začetno zaznavo IPv4 vmesnikov prek server.osveziOmrezneVmesnike().
+  // Nalaganje vseh tekmovanj in predlog iz SQLite WAL baze (z enkratno migracijo
+  // iz SharedPreferences, če je baza še prazna) ter UI nastavitev.
+  // Vključuje samodejno arhiviranje tekmovanj, starejših od 180 dni,
+  // in začetno zaznavo IPv4 vmesnikov prek server.osveziOmrezneVmesnike().
   Future<void> naloziPodatke() async {
     try {
+      await _db.open();
+      _obdelaniClientUuids
+        ..clear()
+        ..addAll(await _db.loadAllClientUuids());
+
       final prefs = await SharedPreferences.getInstance();
       isDarkMode = prefs.getBool(_prefsDark) ?? false;
       isTvDarkMode = prefs.getBool(_prefsTvDark) ?? true;
@@ -217,46 +238,67 @@ class TekmovanjeProvider extends ChangeNotifier {
         gostotaTabel = GostotaTabel.values[dIdx];
       }
 
-      final predData = prefs.getString(_prefsTemplates);
-      if (predData != null) {
-        final List dec = jsonDecode(predData);
-        predlogePravil = dec
-            .whereType<Map>()
-            .map((e) => PredlogaPravil.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
-      }
-
-      final data = prefs.getString(_prefsTekmovanja);
-      if (data != null) {
-        final List dec = jsonDecode(data);
-        zgodovina = dec
-            .whereType<Map>()
-            .map((e) => Tekmovanje.fromJson(Map<String, dynamic>.from(e)))
-            .toList();
-        bool needsSave = false;
-        final zdaj = DateTime.now();
-        // Pravilo 180-dnevnega arhiviranja: stara tekmovanja se samodejno
-        // premaknejo v arhiv na ZacetniZaslon, da ostane aktivni seznam pregleden.
-        for (final t in zgodovina) {
-          if (!t.isArchived && zdaj.difference(t.datum).inDays > 180) {
-            t.isArchived = true;
-            needsSave = true;
+      final dbPredloge = await _db.loadPredloge();
+      if (dbPredloge.isNotEmpty) {
+        predlogePravil = dbPredloge;
+      } else {
+        final predData = prefs.getString(_prefsTemplates);
+        if (predData != null) {
+          final List dec = jsonDecode(predData);
+          predlogePravil = dec
+              .whereType<Map>()
+              .map((e) => PredlogaPravil.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+          if (predlogePravil.isNotEmpty) {
+            await _db.savePredloge(predlogePravil);
           }
         }
-        if (needsSave) {
-          await shraniPodatkeZnotraj();
+      }
+
+      final dbTekmovanja = await _db.loadTekmovanja();
+      bool migratedOrUpdated = false;
+      if (dbTekmovanja.isNotEmpty) {
+        zgodovina = dbTekmovanja;
+      } else {
+        final data = prefs.getString(_prefsTekmovanja);
+        if (data != null) {
+          final List dec = jsonDecode(data);
+          zgodovina = dec
+              .whereType<Map>()
+              .map((e) => Tekmovanje.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+          if (zgodovina.isNotEmpty) {
+            migratedOrUpdated = true;
+          }
         }
+      }
+
+      final zdaj = DateTime.now();
+      // Pravilo 180-dnevnega arhiviranja: stara tekmovanja se samodejno
+      // premaknejo v arhiv na ZacetniZaslon, da ostane aktivni seznam pregleden.
+      for (final t in zgodovina) {
+        if (!t.isArchived && zdaj.difference(t.datum).inDays > 180) {
+          t.isArchived = true;
+          migratedOrUpdated = true;
+        }
+      }
+      if (migratedOrUpdated) {
+        await shraniPodatkeZnotraj();
       }
       await server.osveziOmrezneVmesnike();
     } catch (_) {}
     notifyListeners();
   }
 
-  // Zapiše zgodovino tekmovanj ('tekmovanja_zgodovina') in predloge pravil
-  // ('pravilnik_predloge') v SharedPreferences, ponastavi hasUnsavedChanges
-  // ter posodobi live_sync datoteko za morebitno odprto --live-tv okno.
+  // Zapiše zgodovino tekmovanj in predloge pravil v SQLite WAL bazo
+  // (ter SharedPreferences varnostno kopijo), ponastavi hasUnsavedChanges
+  // in posodobi live_sync datoteko za morebitno odprto --live-tv okno.
   Future<void> shraniPodatkeZnotraj() async {
     try {
+      if (_db.isOpen) {
+        await _db.saveTekmovanja(zgodovina);
+        await _db.savePredloge(predlogePravil);
+      }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
         _prefsTekmovanja,
@@ -293,6 +335,7 @@ class TekmovanjeProvider extends ChangeNotifier {
     if (server.isRunning || server.hotspot.isActive) {
       await server.stop(stopHotspot: true);
     }
+    await _db.close();
     notifyListeners();
   }
 
@@ -551,12 +594,28 @@ class TekmovanjeProvider extends ChangeNotifier {
   //      največ 15 zadnjih dogodkov) za toast pasico v LiveTvPogled / LiveTvWindowApp.
   // STRANSKI UČINKI: Pokliče posodobiPodatke() -> notifyListeners(), SharedPreferences
   //                  in zapis v sk_evidenca_live_sync.json.
-  RezultatObdelave obdelajPrejetiZapisnik(Map<String, dynamic> data, String vir) {
+  Future<RezultatObdelave> obdelajPrejetiZapisnik(Map<String, dynamic> data, String vir) async {
     if (aktivnoTekmovanje == null) {
       return RezultatObdelave(uspeh: false, sporocilo: 'Napaka: Ni aktivnega tekmovanja.');
     }
 
     try {
+      // Idempotentnost: če client_uuid že obstaja v SQLite WAL ali pomnilniku,
+      // ne ustvarimo dvojnika in takoj vrnemo 200 OK za praznjenje čakalne vrste.
+      final clientUuid = (data['client_uuid'] ?? data['clientUuid'] ?? '').toString().trim();
+      if (clientUuid.isNotEmpty) {
+        final alreadyInMem = _obdelaniClientUuids.contains(clientUuid);
+        final alreadyInDb = !alreadyInMem && await _db.hasClientUuid(clientUuid);
+        if (alreadyInMem || alreadyInDb) {
+          _obdelaniClientUuids.add(clientUuid);
+          return RezultatObdelave(
+            uspeh: true,
+            duplikat: true,
+            tekmovalecId: (data['tekmovalecId'] ?? data['id'] ?? '').toString().trim(),
+            sporocilo: 'Zapisnik ($clientUuid) je že shranjen.',
+          );
+        }
+      }
       Tekmovalec? t;
       final id = (data['tekmovalecId'] ?? data['id'] ?? '').toString().trim();
       final bool jeTerenskiLokId = id.startsWith('lok_');
@@ -657,6 +716,7 @@ class TekmovanjeProvider extends ChangeNotifier {
       if (discId.isNotEmpty) {
         final zap = ZapisnikDiscipline.fromJson({
           ...data,
+          if (clientUuid.isNotEmpty) 'client_uuid': clientUuid,
           'disciplinaId': discId,
           'tocke': tockeVal ?? t.tockeZaDisciplino(discId),
           'cas': casVal ?? t.casZaDisciplino(discId),
@@ -721,7 +781,24 @@ class TekmovanjeProvider extends ChangeNotifier {
         zadnjiRezultatiFeed.removeRange(15, zadnjiRezultatiFeed.length);
       }
 
-      posodobiPodatke();
+      if (clientUuid.isNotEmpty) {
+        _obdelaniClientUuids.add(clientUuid);
+        if (_db.isOpen) {
+          await _db.recordClientUuid(
+            clientUuid: clientUuid,
+            tekmovanjeId: aktivnoTekmovanje!.id,
+            tekmovalecId: t.id,
+            disciplinaId: discId,
+          );
+        }
+      }
+
+      if (_db.isOpen) {
+        await shraniPodatkeZnotraj();
+        notifyListeners();
+      } else {
+        posodobiPodatke();
+      }
       return RezultatObdelave(
         uspeh: true,
         sporocilo: '[$vir] -> #${t.startnaSt} ${t.ime} ${t.priimek} (${spremenjeno.join(", ")})',
@@ -731,6 +808,109 @@ class TekmovanjeProvider extends ChangeNotifier {
     } catch (e) {
       return RezultatObdelave(uspeh: false, sporocilo: 'Napaka pri obdelavi zapisnika: $e');
     }
+  }
+
+  //************************************************************************
+  // Obdelava oddaje spletne forme Prva pomoč (POST /api/prva-pomoc)     *
+  // z zaščito client_uuid idempotence ter zapisom v SQLite WAL.          *
+  //************************************************************************
+  Future<Map<String, dynamic>> obdelajPrvoPomoc(
+    Map<String, dynamic> data,
+    String vir,
+  ) async {
+    if (aktivnoTekmovanje == null) {
+      return {'status': 'error', 'error': 'Ni aktivnega tekmovanja.'};
+    }
+
+    final clientUuid = (data['client_uuid'] ?? data['clientUuid'] ?? '').toString().trim();
+    if (clientUuid.isNotEmpty) {
+      final seen = _obdelaniPrvaPomocUuids.contains(clientUuid) ||
+          await _db.hasPrvaPomocClientUuid(clientUuid);
+      if (seen) {
+        _obdelaniPrvaPomocUuids.add(clientUuid);
+        return {
+          'status': 'ok',
+          'idempotent': true,
+          'duplicate': true,
+          'client_uuid': clientUuid,
+          'info': 'Zapisnik Prve pomoči je že shranjen.',
+        };
+      }
+    }
+
+    Tekmovalec? t;
+    final tid = (data['tekmovalecId'] ?? data['id'] ?? '').toString().trim();
+    if (tid.isNotEmpty) {
+      final idx = aktivnoTekmovanje!.tekmovalci.indexWhere((tek) => tek.id == tid);
+      if (idx != -1) t = aktivnoTekmovanje!.tekmovalci[idx];
+    }
+    if (t == null && data['startnaSt'] is num) {
+      final st = (data['startnaSt'] as num).toInt();
+      final idx = aktivnoTekmovanje!.tekmovalci.indexWhere((tek) => tek.startnaSt == st);
+      if (idx != -1) t = aktivnoTekmovanje!.tekmovalci[idx];
+    }
+    if (t == null) {
+      return {'status': 'error', 'error': 'Tekmovalec ni najden.'};
+    }
+
+    final zapisnik = PrvaPomocZapisnik(
+      id: (data['id'] ?? '').toString().isNotEmpty
+          ? data['id'].toString()
+          : 'pp_${t.id}_${DateTime.now().microsecondsSinceEpoch}',
+      clientUuid: clientUuid.isEmpty ? null : clientUuid,
+      tekmovalecId: t.id,
+      startnaSt: t.startnaSt,
+      tekmovalecIme: '${t.ime} ${t.priimek}'.trim(),
+      imaOsebnoPrvoPomoc: data['imaOsebnoPrvoPomoc'] != false,
+      opravil: data['opravil'] != false,
+      tocke: (data['tocke'] as num?)?.toInt() ?? 0,
+      opomba: (data['opomba'] ?? '').toString().trim(),
+      ocenjevalecIme: (data['ocenjevalecIme'] ?? vir).toString().trim(),
+      ocenjevalecEnota: (data['ocenjevalecEnota'] ?? '').toString().trim(),
+      podpisTekmovalca: (data['podpisTekmovalca'] ?? '').toString(),
+      podpisOcenjevalca: (data['podpisOcenjevalca'] ?? '').toString(),
+      casVpisa: DateTime.tryParse((data['casVpisa'] ?? '').toString()) ?? DateTime.now(),
+    );
+
+    // Posodobimo ali dodamo zapisnik prve pomoči za tekmovalca ter flag osebne 1. pomoči
+    final existingIdx = aktivnoTekmovanje!.prvaPomocZapisniki
+        .indexWhere((p) => p.tekmovalecId == t!.id);
+    if (existingIdx != -1) {
+      aktivnoTekmovanje!.prvaPomocZapisniki[existingIdx] = zapisnik;
+    } else {
+      aktivnoTekmovanje!.prvaPomocZapisniki.add(zapisnik);
+    }
+    t.tehnicniPregled.imaPrvoPomoc = zapisnik.imaOsebnoPrvoPomoc;
+
+    aktivnoTekmovanje!.dnevnikSpremembe.insert(
+      0,
+      DnevnikVnosa(
+        cas: DateTime.now(),
+        sporocilo:
+            'Prva pomoč (#${t.startnaSt} ${t.ime} ${t.priimek}): ${zapisnik.opravil ? 'OPRAVIL' : 'NI OPRAVIL'} (${zapisnik.tocke} t) • ${zapisnik.ocenjevalecIme}',
+      ),
+    );
+
+    if (clientUuid.isNotEmpty) {
+      _obdelaniPrvaPomocUuids.add(clientUuid);
+    }
+    if (_db.isOpen) {
+      await _db.savePrvaPomocZapisnik(aktivnoTekmovanje!.id, zapisnik);
+      await shraniPodatkeZnotraj();
+      notifyListeners();
+    } else {
+      posodobiPodatke();
+    }
+
+    return {
+      'status': 'ok',
+      'idempotent': false,
+      'duplicate': false,
+      'tekmovalecId': t.id,
+      'startnaSt': t.startnaSt,
+      'tekmovalecIme': '${t.ime} ${t.priimek}',
+      'opravil': zapisnik.opravil,
+    };
   }
 
   bool _vsebujeNeposredneKljucneTocke(Map<String, dynamic> data) {

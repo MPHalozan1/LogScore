@@ -218,6 +218,11 @@ class ExcelExporter {
       _zgradiZavihekOcenaTeze(excel['OCENA TEŽE HLODA'], tekma);
     }
 
+    // 6. Zavihek PRVA POMOČ (dodan pogojno le, če obstajajo zapisniki s postaje)
+    if (tekma.prvaPomocZapisniki.isNotEmpty) {
+      _zgradiZavihekPrvaPomoc(excel['PRVA POMOČ'], tekma);
+    }
+
     // Odstranimo privzeti prazen list Sheet1 in nastavimo REZULTATI kot prvi list
     excel.delete('Sheet1');
     excel.setDefaultSheet('REZULTATI');
@@ -1040,6 +1045,55 @@ class ExcelExporter {
         _stilCelica(bold: true, bgHex: '#FFFF00', numFormat: ex.NumFormat.standard_2),
         sirine,
       );
+    }
+
+    _uveljaviSirine(sheet, sirine);
+  }
+
+  //**************
+  // 6. Pogojni zavihek PRVA POMOČ (iz spletne forme /prva-pomoc) *
+  //**************
+  static void _zgradiZavihekPrvaPomoc(ex.Sheet sheet, Tekmovanje tekma) {
+    final sirine = <int, double>{};
+    _nastaviCelico(
+      sheet,
+      0,
+      0,
+      ex.TextCellValue('EVIDENCA POSTAJE PRVA POMOČ (/prva-pomoc)'),
+      _stilGlava(bgHex: '#C6E0B4', fontSize: 12),
+      sirine,
+    );
+
+    const glave = [
+      'Št. št.',
+      'TEKMOVALEC',
+      'Osebna 1. pomoč',
+      'Postaja opravljena',
+      'Točke',
+      'Ocenjevalec',
+      'Enota',
+      'Opomba',
+      'Čas vpisa',
+    ];
+    for (int c = 0; c < glave.length; c++) {
+      _nastaviCelico(sheet, c, 1, ex.TextCellValue(glave[c]), _stilGlava(bgHex: '#E2EFDA'), sirine);
+    }
+
+    final sorted = List<PrvaPomocZapisnik>.from(tekma.prvaPomocZapisniki)
+      ..sort((a, b) => a.startnaSt.compareTo(b.startnaSt));
+
+    for (int i = 0; i < sorted.length; i++) {
+      final p = sorted[i];
+      final r = i + 2;
+      _nastaviCelico(sheet, 0, r, ex.IntCellValue(p.startnaSt), _stilCelica(bold: true), sirine);
+      _nastaviCelico(sheet, 1, r, ex.TextCellValue(p.tekmovalecIme), _stilCelica(align: ex.HorizontalAlign.Left), sirine);
+      _nastaviCelico(sheet, 2, r, ex.TextCellValue(p.imaOsebnoPrvoPomoc ? 'DA' : 'NE'), _stilCelica(), sirine);
+      _nastaviCelico(sheet, 3, r, ex.TextCellValue(p.opravil ? 'OPRAVIL' : 'NI OPRAVIL'), _stilCelica(bold: true), sirine);
+      _nastaviCelico(sheet, 4, r, ex.IntCellValue(p.tocke), _stilCelica(), sirine);
+      _nastaviCelico(sheet, 5, r, ex.TextCellValue(p.ocenjevalecIme), _stilCelica(align: ex.HorizontalAlign.Left), sirine);
+      _nastaviCelico(sheet, 6, r, ex.TextCellValue(p.ocenjevalecEnota), _stilCelica(align: ex.HorizontalAlign.Left), sirine);
+      _nastaviCelico(sheet, 7, r, ex.TextCellValue(p.opomba), _stilCelica(align: ex.HorizontalAlign.Left), sirine);
+      _nastaviCelico(sheet, 8, r, ex.TextCellValue(p.casVpisa.toLocal().toString().substring(0, 19)), _stilCelica(), sirine);
     }
 
     _uveljaviSirine(sheet, sirine);

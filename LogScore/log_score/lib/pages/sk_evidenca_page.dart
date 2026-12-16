@@ -1,7 +1,7 @@
 //**************************************************************************
 // Page 3 (SK-Evidenca) dedicated standalone presentation of the Windows & *
-// Linux desktop secretariat app, local HTTP/Hotspot host, Live TV, web    *
-// First Aid form, and official Excel/PDF exports.                         *
+// Linux desktop secretariat app, SQLite WAL server, /prva-pomoc web form, *
+// Live TV projector, and official Excel/PDF exports.                      *
 //**************************************************************************
 
 import 'package:flutter/material.dart';
@@ -12,8 +12,8 @@ import '../widgets/common_widgets.dart';
 import 'page_routes.dart';
 
 //**************************************************************************
-// SkEvidencaPage showcases SK-Evidenca with an interactive desktop frame  *
-// switcher, module breakdown, and desktop package downloads.              *
+// SkEvidencaPage showcases SK-Evidenca with a synchronized segmented tab  *
+// bar, clickable sidebar inside the desktop mockup, and downloads.        *
 //**************************************************************************
 class SkEvidencaPage extends StatefulWidget {
   final ValueChanged<LogScorePage> onNavigate;
@@ -34,109 +34,117 @@ class _SkEvidencaPageState extends State<SkEvidencaPage> {
     final isWide = width >= 940;
 
     final tabs = [
-      (SkEvidencaView.dashboard, 'Vnos & Lestvica', Icons.table_chart_outlined),
-      (SkEvidencaView.server, 'Strežnik, QR & Prva pomoč', Icons.router_outlined),
-      (SkEvidencaView.liveTv, 'Live TV projektor', Icons.tv_rounded),
+      (
+        value: SkEvidencaView.dashboard,
+        label: 'Vnos & Lestvica',
+        icon: Icons.table_chart_outlined,
+      ),
+      (
+        value: SkEvidencaView.server,
+        label: 'Strežnik & Enotna QR',
+        icon: Icons.router_outlined,
+      ),
+      (
+        value: SkEvidencaView.prvaPomoc,
+        label: 'Forma /prva-pomoc',
+        icon: Icons.medical_services_outlined,
+      ),
+      (
+        value: SkEvidencaView.liveTv,
+        label: 'Live TV projektor',
+        icon: Icons.tv_rounded,
+      ),
     ];
 
     final features = [
       (
         Icons.storage_rounded,
         'SQLite WAL centralna baza',
-        'Vzporedno branje in pisanje (WAL + busy_timeout) preprečuje zaklepanje baze ob hkratnih oddajah sodnikov in osveževanju Live TV.'
+        'PRAGMA journal_mode = WAL in busy_timeout = 5000 zagotavljata sočasno pisanje Burst oddaj in branje Live TV brez zaklepanja baze.',
       ),
       (
-        Icons.wifi_tethering_rounded,
-        'Hotspot & Lokalni HTTP strežnik',
-        'Z enim klikom zažene Wi-Fi dostopno točko na prenosniku, uredi pravilo požarnega zidu in pripravi enotno QR kodo za vse sodnike.'
+        Icons.qr_code_2_rounded,
+        'Enotna QR koda & Idempotenca',
+        'Ena QR koda vsebuje URL, PIN, Wi-Fi dostop ter profil sodnika (Ime, Priimek, OE, podpis). Podvojeni client_uuid varno vrne 200 OK.',
+      ),
+      (
+        Icons.medical_services_outlined,
+        'Offline spletna forma /prva-pomoc',
+        'Strežnik gosti odzivno HTML/JS formo za postajo Prve pomoči z digitalnim podpisom na zaslonu na kateri koli tablici ali telefonu.',
       ),
       (
         Icons.assignment_ind_outlined,
         '3-stopenjska prijava & 20 točk žage',
-        'Preverjanje identitete, soglasje zastopnika za mladoletne, digitalni podpis izjave o odgovornosti in 20-točkovni pregled motorne žage.'
-      ),
-      (
-        Icons.medical_services_outlined,
-        'Spletna forma za Prvo pomoč',
-        'Lokalna odzivna stran /prva-pomoc na katerem koli brskalniku ali tablici z digitalnim podpisom in takojšnjo potrditvijo pogoja za štart.'
+        'Preverjanje identitete, soglasje zastopnika za mladoletne, podpis izjave o odgovornosti ter tehnični pregled motorne žage.',
       ),
       (
         Icons.table_view_rounded,
         'Večzavihekni Excel (.xlsx) izvoz',
-        'Ustvari do 10 zavihkov z aktivnimi formulami =SUM(...), ločeno domačo/gostujočo konkurenco, ekipnimi točkami in slovenskimi šumniki.'
+        'Ustvari do 10 zavihkov z aktivnimi formulami =SUM(...), ločeno domačo/gostujočo lestvico, ekipnim seštevkom in zavihek Prva pomoč.',
       ),
       (
         Icons.picture_as_pdf_outlined,
         'PDF zapisniki & Ločeno TV okno',
-        'Uradni PDF zapisniki I–VI z vdelanimi podpisi, osebni kartoni ter samostojen proces --live-tv za projektor na drugem zaslonu.'
+        'Uradni PDF zapisniki I–VI z vdelanimi vektorskimi podpisi, osebni kartoni ter ločeno okno --live-tv za projektor.',
       ),
     ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.only(top: isWide ? 48 : 28, bottom: 32),
-          child: ContentContainer(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SectionBadge(
-                  label: 'NAMIZNI STREŽNIK • WINDOWS & LINUX',
-                  icon: Icons.desktop_windows_outlined,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'SK-Evidenca — Centralno tajništvo tekmovanja',
-                  style: TextStyle(
-                    fontSize: isWide ? 36 : 26,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.6,
-                    color: pal.textPrimary,
+        TopographicBackdrop(
+          child: Padding(
+            padding: EdgeInsets.only(top: isWide ? 46 : 26, bottom: 34),
+            child: ContentContainer(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SectionBadge(
+                    label: 'NAMIZNI STREŽNIK • WINDOWS & LINUX',
+                    icon: Icons.desktop_windows_outlined,
                   ),
-                ),
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 800),
-                  child: Text(
-                    'SK-Evidenca teče na prenosniku tekmovalnega tajništva. Združuje prijave tekmovalcev, lokalni HTTP API za telefone sodnikov, Live TV prikazovalnik ter takojšnje izvoze uradnih rezultatov.',
-                    style: TextStyle(fontSize: 15.5, height: 1.55, color: pal.textSecondary),
+                  const SizedBox(height: 12),
+                  Text(
+                    'SK-Evidenca — Centralno tajništvo tekmovanja',
+                    style: TextStyle(
+                      fontSize: isWide ? 38 : 26,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.7,
+                      color: pal.textPrimary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 22),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: tabs.map((t) {
-                    final active = _view == t.$1;
-                    return ChoiceChip(
-                      avatar: Icon(t.$3, size: 17, color: active ? Colors.white : pal.primary),
-                      label: Text(
-                        t.$2,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: active ? Colors.white : pal.textPrimary,
-                        ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: Text(
+                      'Namizni strežnik na prenosniku tekmovalnega tajništva. Kliknite zavihke spodaj ali stransko vrstico znotraj zaslona za predogled posameznih modulov.',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        height: 1.6,
+                        color: pal.textSecondary,
                       ),
-                      selected: active,
-                      selectedColor: pal.primary,
-                      backgroundColor: pal.surface,
-                      side: BorderSide(color: active ? pal.primary : pal.border),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      onSelected: (_) => setState(() => _view = t.$1),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 18),
-                SkEvidencaDesktopMockup(view: _view),
-              ],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  EditorialSegmentedControl<SkEvidencaView>(
+                    items: tabs,
+                    selectedValue: _view,
+                    onChanged: (v) => setState(() => _view = v),
+                  ),
+                  const SizedBox(height: 18),
+                  SkEvidencaDesktopMockup(
+                    view: _view,
+                    onViewChanged: (v) => setState(() => _view = v),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
 
         // Zmogljivosti SK-Evidence
         Container(
-          padding: const EdgeInsets.symmetric(vertical: 50),
+          padding: const EdgeInsets.symmetric(vertical: 54),
           decoration: BoxDecoration(
             color: pal.surfaceSubtle,
             border: Border.symmetric(horizontal: BorderSide(color: pal.border)),
@@ -149,7 +157,8 @@ class _SkEvidencaPageState extends State<SkEvidencaPage> {
                   'Ključne zmogljivosti SK-Evidence',
                   style: TextStyle(
                     fontSize: isWide ? 28 : 22,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
                     color: pal.textPrimary,
                   ),
                 ),
@@ -210,7 +219,7 @@ class _SkEvidencaPageState extends State<SkEvidencaPage> {
 
         // Prenos namizne aplikacije + prehod na ZGS-Sodnik
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 50),
+          padding: const EdgeInsets.symmetric(vertical: 54),
           child: ContentContainer(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

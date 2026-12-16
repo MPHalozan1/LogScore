@@ -23,6 +23,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../backend/models.dart';
 import '../../backend/pravilnik_presets.dart';
 import '../../backend/tekmovanje_provider.dart';
@@ -45,6 +46,7 @@ class _ZavihekServerState extends State<ZavihekServer> {
   late TextEditingController _wifiPassController;
   bool _openingFirewall = false;
   String? _validationError;
+  String? _selectedSodnikId;
 
   @override
   void initState() {
@@ -313,9 +315,15 @@ class _ZavihekServerState extends State<ZavihekServer> {
 
             const Divider(height: 24),
 
-            // 2. Vedno vidni dvojni QR panel (Sodniki + Gledalci)
+            // 2. Vedno vidni dvojni QR panel (Sodniki + Gledalci) ter kartica /prva-pomoc
             LayoutBuilder(
               builder: (ctx, c) {
+                final sodniki = widget.provider.aktivnoTekmovanje?.sodnikiZgs ?? [];
+                final izbraniSodnik = _selectedSodnikId == null
+                    ? null
+                    : sodniki.where((s) => s.sodnikId == _selectedSodnikId).firstOrNull;
+                final qrData = server.buildJudgeQrPayload(sodnik: izbraniSodnik);
+
                 final judgeCard = Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
@@ -339,15 +347,45 @@ class _ZavihekServerState extends State<ZavihekServer> {
                           ),
                         ],
                       ),
+                      if (sodniki.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String?>(
+                          initialValue: izbraniSodnik?.sodnikId,
+                          isDense: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Profil v QR kodi (opcijsko)',
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          ),
+                          items: [
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('Splošna QR (samo povezava + Wi-Fi)'),
+                            ),
+                            ...sodniki.map(
+                              (s) => DropdownMenuItem<String?>(
+                                value: s.sodnikId,
+                                child: Text(
+                                  '${s.polnoIme} (${s.enota})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) => setState(() => _selectedSodnikId = v),
+                        ),
+                      ],
                       const SizedBox(height: 10),
-                      NativeQrCodeWidget(data: server.judgeQrPayload, size: 148),
+                      NativeQrCodeWidget(data: qrData, size: 148),
                       const SizedBox(height: 10),
                       _PodatekZnacka(oznaka: 'WI-FI', vrednost: '${hotspot.ssid} / ${hotspot.passphrase}'),
                       const SizedBox(height: 6),
                       _PodatekZnacka(oznaka: 'STREŽNIK', vrednost: '${server.currentIp}:${server.port} • PIN ${server.securityPin}'),
                       const SizedBox(height: 6),
                       Text(
-                        '1 skeniranje v aplikaciji ZGS-Sodnik samodejno poveže telefon na PC Wi-Fi in strežnik.',
+                        izbraniSodnik != null
+                            ? 'Enotna QR za ${izbraniSodnik.polnoIme}: poveže telefon, shrani OE ter priloži podpis.'
+                            : '1 skeniranje v aplikaciji ZGS-Sodnik samodejno poveže telefon na PC Wi-Fi in strežnik.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 11.5, color: pal.textSecondary),
                       ),
@@ -426,6 +464,82 @@ class _ZavihekServerState extends State<ZavihekServer> {
                   ],
                 );
               },
+            ),
+
+            const SizedBox(height: 14),
+
+            // 2b. Spletna forma za Prvo pomoč (/prva-pomoc)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: pal.surfaceSubtle,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: pal.border),
+              ),
+              child: Row(
+                children: [
+                  NativeQrCodeWidget(data: server.prvaPomocUrl, size: 96),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.medical_services_outlined, size: 18, color: pal.primary),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Spletna forma Prva pomoč (/prva-pomoc)',
+                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: pal.textPrimary),
+                              ),
+                            ),
+                            TacticalStatusBadge(
+                              label: 'Zapisnikov: ${widget.provider.aktivnoTekmovanje?.prvaPomocZapisniki.length ?? 0}',
+                              color: pal.primary,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '100 % offline brskalniška forma za ekipo Prve pomoči (tablica/telefon v omrežju) z digitalnim podpisom.',
+                          style: TextStyle(fontSize: 12, color: pal.textSecondary),
+                        ),
+                        const SizedBox(height: 8),
+                        _PodatekZnacka(oznaka: 'URL', vrednost: server.prvaPomocUrl),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.tonalIcon(
+                              icon: const Icon(Icons.open_in_browser_rounded, size: 17),
+                              label: const Text('Odpri v brskalniku'),
+                              onPressed: isRunning
+                                  ? () => launchUrl(
+                                        Uri.parse('http://127.0.0.1:${server.port}/prva-pomoc?pin=${server.securityPin}'),
+                                        mode: LaunchMode.externalApplication,
+                                      )
+                                  : null,
+                            ),
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              label: const Text('Kopiraj povezavo'),
+                              onPressed: () async {
+                                await Clipboard.setData(ClipboardData(text: server.prvaPomocUrl));
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('URL za /prva-pomoc kopiran.')),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
 
             const SizedBox(height: 14),
