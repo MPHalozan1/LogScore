@@ -781,9 +781,10 @@ class TekmovanjeProvider extends ChangeNotifier {
         zadnjiRezultatiFeed.removeRange(15, zadnjiRezultatiFeed.length);
       }
 
-      if (clientUuid.isNotEmpty) {
-        _obdelaniClientUuids.add(clientUuid);
-        if (_db.isOpen) {
+      if (_db.isOpen) {
+        await shraniPodatkeZnotraj();
+        if (clientUuid.isNotEmpty) {
+          _obdelaniClientUuids.add(clientUuid);
           await _db.recordClientUuid(
             clientUuid: clientUuid,
             tekmovanjeId: aktivnoTekmovanje!.id,
@@ -791,12 +792,11 @@ class TekmovanjeProvider extends ChangeNotifier {
             disciplinaId: discId,
           );
         }
-      }
-
-      if (_db.isOpen) {
-        await shraniPodatkeZnotraj();
         notifyListeners();
       } else {
+        if (clientUuid.isNotEmpty) {
+          _obdelaniClientUuids.add(clientUuid);
+        }
         posodobiPodatke();
       }
       return RezultatObdelave(
@@ -895,8 +895,8 @@ class TekmovanjeProvider extends ChangeNotifier {
       _obdelaniPrvaPomocUuids.add(clientUuid);
     }
     if (_db.isOpen) {
-      await _db.savePrvaPomocZapisnik(aktivnoTekmovanje!.id, zapisnik);
       await shraniPodatkeZnotraj();
+      await _db.savePrvaPomocZapisnik(aktivnoTekmovanje!.id, zapisnik);
       notifyListeners();
     } else {
       posodobiPodatke();
